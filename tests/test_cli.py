@@ -500,3 +500,165 @@ class CliTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 main()
         execute.assert_called_once_with('/usr/bin/sudo', ['sudo', '--', '/usr/local/bin/frodo-wifi', 'doctor'])
+
+    def test_status_json_schema_connected_and_disconnected(self):
+        ns = script('frodo-wifi')
+        main = ns['main']
+        g = main.__globals__
+        expected_keys = {
+            'interface', 'state', 'wpa_state', 'ssid', 'bssid', 'freq_mhz',
+            'signal_dbm', 'ipv4_addresses', 'gateways', 'recovery_active',
+            'preferred_ssid', 'grace_seconds',
+        }
+
+        # Connected state with decoded non-ASCII SSID
+        wpa_connected = {
+            ('status',): 'wpa_state=COMPLETED\nssid=Caf\\xc3\\xa9 Wi-Fi\nbssid=aa:bb:cc:dd:ee:ff\nfreq=5180',
+            ('signal_poll',): 'RSSI=-48',
+        }
+
+        def cmd_connected(*args):
+            if 'addr' in args:
+                return json.dumps([{'addr_info': [{'scope': 'global', 'local': '192.0.2.20'}]}])
+            return json.dumps([{'gateway': '192.0.2.1'}])
+
+        out_conn = io.StringIO()
+        with patch.dict(g, load=lambda: {'interface': 'lo', 'preferred_ssid': 'Café Wi-Fi', 'grace_seconds': 30},
+                        wpa=lambda *a: wpa_connected[a], command=cmd_connected, require_interface=Mock(), syslog=Mock()), \
+             patch.object(g['subprocess'], 'run', return_value=subprocess.CompletedProcess(['systemctl'], 0)), \
+             patch.object(os, 'geteuid', return_value=0), \
+             patch.object(sys, 'argv', ['frodo-wifi', 'status', '--json']), \
+             redirect_stdout(out_conn):
+            main()
+
+        parsed_conn = json.loads(out_conn.getvalue())
+        self.assertEqual(set(parsed_conn.keys()), expected_keys)
+        self.assertEqual(parsed_conn['state'], 'Connected')
+        self.assertEqual(parsed_conn['wpa_state'], 'COMPLETED')
+        self.assertEqual(parsed_conn['ssid'], 'Café Wi-Fi')
+        self.assertEqual(parsed_conn['bssid'], 'aa:bb:cc:dd:ee:ff')
+        self.assertEqual(parsed_conn['freq_mhz'], 5180)
+        self.assertEqual(parsed_conn['signal_dbm'], -48)
+        self.assertEqual(parsed_conn['ipv4_addresses'], ['192.0.2.20'])
+        self.assertEqual(parsed_conn['gateways'], ['192.0.2.1'])
+        self.assertIs(parsed_conn['recovery_active'], True)
+        self.assertEqual(parsed_conn['preferred_ssid'], 'Café Wi-Fi')
+        self.assertEqual(parsed_conn['grace_seconds'], 30)
+
+        # Disconnected / controller unavailable state -> identical keys with null/empty defaults
+        out_disc = io.StringIO()
+        with patch.dict(g, load=lambda: {'interface': 'lo', 'preferred_ssid': '', 'grace_seconds': 15},
+                        wpa=Mock(side_effect=RuntimeError('controller unavailable')),
+                        command=Mock(return_value='[]'), require_interface=Mock(), syslog=Mock()), \
+             patch.object(g['subprocess'], 'run', side_effect=OSError('no systemctl')), \
+             patch.object(os, 'geteuid', return_value=0), \
+             patch.object(sys, 'argv', ['frodo-wifi', 'status', '--json']), \
+             redirect_stdout(out_disc):
+            main()
+
+        parsed_disc = json.loads(out_disc.getvalue())
+        self.assertEqual(set(parsed_disc.keys()), expected_keys)
+        self.assertEqual(parsed_disc['state'], 'controller unavailable')
+        self.assertIsNone(parsed_disc['wpa_state'])
+        self.assertIsNone(parsed_disc['ssid'])
+        self.assertIsNone(parsed_disc['bssid'])
+        self.assertIsNone(parsed_disc['freq_mhz'])
+        self.assertIsNone(parsed_disc['signal_dbm'])
+        self.assertEqual(parsed_disc['ipv4_addresses'], [])
+        self.assertEqual(parsed_disc['gateways'], [])
+        self.assertIs(parsed_disc['recovery_active'], False)
+        self.assertIsNone(parsed_disc['preferred_ssid'])
+        self.assertEqual(parsed_disc['grace_seconds'], 15)
+
+    def test_scan_and_doctor_json_modes(self):
+        ns = script('frodo-wifi')
+        main = ns['main']
+        g = main.__globals__
+
+        # Populated scan --json (sorted strongest-first, decoded SSID + hidden SSID)
+        wpa_scan = {
+            ('scan',): 'OK',
+            ('scan_results',): (
+                'bssid / frequency / signal level / flags / ssid\n'
+                '11:22:33:44:55:66\t2437\t-68\t[WPA2-PSK-CCMP]\t\n'
+                'aa:bb:cc:dd:ee:ff\t5180\t-45\t[WPA2-PSK+SAE-CCMP]\tCaf\\xc3\\xa9 Wi-Fi'
+            ),
+        }
+        out_scan = io.StringIO()
+        with patch.dict(g, load=lambda: {'interface': 'lo', 'preferred_ssid': '', 'grace_seconds': 30},
+                        wpa=lambda *a: wpa_scan[a], require_interface=Mock(), syslog=Mock()), \
+             patch.object(g['time'], 'sleep'), \
+             patch.object(os, 'geteuid', return_value=0), \
+             patch.object(sys, 'argv', ['frodo-wifi', 'scan', '--json']), \
+             redirect_stdout(out_scan):
+            main()
+
+        parsed_scan = json.loads(out_scan.getvalue())
+        self.assertEqual(set(parsed_scan.keys()), {'interface', 'radios'})
+        self.assertEqual(len(parsed_scan['radios']), 2)
+        self.assertEqual(parsed_scan['radios'][0], {
+            'bssid': 'aa:bb:cc:dd:ee:ff',
+            'freq_mhz': 5180,
+            'signal_dbm': -45,
+            'flags': '[WPA2-PSK+SAE-CCMP]',
+            'ssid': 'Café Wi-Fi',
+        })
+        self.assertEqual(parsed_scan['radios'][1]['ssid'], '')
+
+        # Empty scan cache --json
+        out_empty = io.StringIO()
+        with patch.dict(g, load=lambda: {'interface': 'lo', 'preferred_ssid': '', 'grace_seconds': 30},
+                        wpa=lambda *a: {'scan': 'OK', 'scan_results': 'bssid / frequency / signal level / flags / ssid'}[a[0]],
+                        require_interface=Mock(), syslog=Mock()), \
+             patch.object(g['time'], 'sleep'), \
+             patch.object(os, 'geteuid', return_value=0), \
+             patch.object(sys, 'argv', ['frodo-wifi', 'scan', '--json']), \
+             redirect_stdout(out_empty):
+            main()
+        self.assertEqual(json.loads(out_empty.getvalue()), {'interface': 'lo', 'radios': []})
+
+        # doctor --json (failing case returns valid JSON and exits 1)
+        out_doc = io.StringIO()
+        fake_checks = [
+            {'name': 'check-backend', 'ok': False, 'detail': 'missing socket', 'remediation': 'start wpa_supplicant'},
+            {'name': 'rfkill', 'ok': True, 'detail': 'unblocked', 'remediation': None},
+        ]
+        with patch.dict(g, load=lambda: {'interface': 'wlan0', 'preferred_ssid': '', 'grace_seconds': 30},
+                        run_doctor=lambda: (False, fake_checks), syslog=Mock()), \
+             patch.object(os, 'geteuid', return_value=0), \
+             patch.object(sys, 'argv', ['frodo-wifi', 'doctor', '--json']), \
+             redirect_stdout(out_doc):
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(json.loads(out_doc.getvalue()), {'ok': False, 'interface': 'wlan0', 'checks': fake_checks})
+
+    def test_known_bad_invalid_flags_and_json_combinations(self):
+        for argv in (
+            ['status', '--unknown-flag'],
+            ['--bad-option'],
+            ['menu', '--json'],
+            ['logs', '--json'],
+        ):
+            with self.subTest(argv=argv):
+                proc = subprocess.run(
+                    [sys.executable, str(APP / 'frodo-wifi'), *argv],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, 2)
+                self.assertEqual(proc.stdout, '')
+                self.assertIn('usage:', proc.stderr)
+                self.assertNotIn('Traceback', proc.stderr)
+
+    def test_sudo_reexec_forwards_json_flag(self):
+        main = script('frodo-wifi')['main']
+        with patch.object(sys, 'argv', ['frodo-wifi', 'status', '--json']), \
+             patch.object(os, 'geteuid', return_value=1000), \
+             patch.object(main.__globals__['Path'], 'resolve', return_value=Path('/usr/local/lib/frodo-wifi/frodo-wifi')), \
+             patch.object(os, 'execv', side_effect=SystemExit(0)) as execute:
+            with self.assertRaises(SystemExit):
+                main()
+        execute.assert_called_once_with('/usr/bin/sudo', ['sudo', '--', '/usr/local/bin/frodo-wifi', 'status', '--json'])

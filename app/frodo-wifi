@@ -50,7 +50,14 @@ def require_interface():
         raise RuntimeError('No wireless interface found. Configure interface in /etc/frodo-wifi/config.json.')
 
 
-def status():
+def _parse_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def status_data():
     require_interface()
     try:
         info = fields(wpa('status'))
@@ -59,7 +66,8 @@ def status():
     addr = json.loads(command('ip', '-j', '-4', 'addr', 'show', 'dev', config['interface']))
     ips = [a['local'] for dev in addr for a in dev['addr_info'] if a['scope'] == 'global']
     routes = json.loads(command('ip', '-j', '-4', 'route', 'show', 'default', 'dev', config['interface']))
-    state = info.get('wpa_state', 'controller unavailable')
+    raw_wpa_state = info.get('wpa_state') or None
+    state = raw_wpa_state or 'controller unavailable'
     if state == 'COMPLETED':
         state = 'Connected' if ips and routes else 'Associated; waiting for an IPv4 route'
     try:
@@ -70,12 +78,38 @@ def status():
         timer = subprocess.run(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer'], timeout=10).returncode
     except (OSError, TimeoutExpired):
         timer = 1
-    return '\n'.join([f'Wi-Fi       {state}', 'Network     ' + clean(settings.decode_ssid(info.get('ssid', '—'))),
-                      'Radio       ' + info.get('bssid', '—') + (' at ' + info['freq'] + ' MHz' if 'freq' in info else ''),
-                      'Signal      ' + (signal + ' dBm' if signal else '—'),
-                      'IPv4        ' + (', '.join(ips) or '—'),
-                      'Gateway     ' + ', '.join(r.get('gateway', '—') for r in routes or [{}]),
-                      'Recovery    ' + ('active' if timer == 0 else 'inactive') + (f" · {clean(config['preferred_ssid'])} preferred" if config['preferred_ssid'] else '') + f" · {config['grace_seconds']}s grace"]).rstrip()
+    raw_ssid = info.get('ssid')
+    decoded_ssid = settings.decode_ssid(raw_ssid) if raw_ssid is not None else None
+    gateways = [r['gateway'] for r in routes if r.get('gateway')]
+    return {
+        'interface': config['interface'],
+        'state': state,
+        'wpa_state': raw_wpa_state,
+        'ssid': decoded_ssid,
+        'bssid': info.get('bssid') or None,
+        'freq_mhz': _parse_int(info.get('freq')),
+        'signal_dbm': _parse_int(signal),
+        'ipv4_addresses': ips,
+        'gateways': gateways,
+        'recovery_active': timer == 0,
+        'preferred_ssid': config.get('preferred_ssid') or None,
+        'grace_seconds': config.get('grace_seconds'),
+    }
+
+
+def status():
+    data = status_data()
+    return '\n'.join([
+        f"Wi-Fi       {data['state']}",
+        'Network     ' + (clean(data['ssid']) if data['ssid'] is not None else '—'),
+        'Radio       ' + (data['bssid'] or '—') + (f" at {data['freq_mhz']} MHz" if data['freq_mhz'] is not None else ''),
+        'Signal      ' + (f"{data['signal_dbm']} dBm" if data['signal_dbm'] is not None else '—'),
+        'IPv4        ' + (', '.join(data['ipv4_addresses']) or '—'),
+        'Gateway     ' + (', '.join(data['gateways']) or '—'),
+        'Recovery    ' + ('active' if data['recovery_active'] else 'inactive')
+        + (f" · {clean(data['preferred_ssid'])} preferred" if data['preferred_ssid'] else '')
+        + f" · {data['grace_seconds']}s grace",
+    ]).rstrip()
 
 
 def logs():
@@ -94,7 +128,7 @@ def logs():
     return p.stdout.strip() or 'No recent Wi-Fi events for this boot.'
 
 
-def scan():
+def scan_data():
     require_interface()
     try:
         wpa('scan')
@@ -102,13 +136,33 @@ def scan():
         if 'declined' not in str(exc):
             raise
     time.sleep(2)
-    rows = []
+    radios = []
     for line in wpa('scan_results').splitlines()[1:]:
         parts = line.split('\t', 4)
         if len(parts) == 5:
-            radio, freq, dbm, _, ssid = parts
-            rows.append((int(dbm), f'{dbm:>4} dBm   {freq} MHz   {radio}   {clean(settings.decode_ssid(ssid)) or "(hidden)"}'))
-    return '\n'.join(s for _, s in sorted(rows, reverse=True)) or 'No radios in the scan cache yet.'
+            radio, freq, dbm, flags, ssid = parts
+            signal_dbm = _parse_int(dbm)
+            freq_mhz = _parse_int(freq)
+            if signal_dbm is None or freq_mhz is None:
+                continue
+            radios.append({
+                'bssid': radio,
+                'freq_mhz': freq_mhz,
+                'signal_dbm': signal_dbm,
+                'flags': flags,
+                'ssid': settings.decode_ssid(ssid),
+            })
+    radios.sort(key=lambda r: r['signal_dbm'], reverse=True)
+    return {'interface': config['interface'], 'radios': radios}
+
+
+def scan():
+    data = scan_data()
+    lines = [
+        f"{r['signal_dbm']:>4} dBm   {r['freq_mhz']} MHz   {r['bssid']}   {clean(r['ssid']) or '(hidden)'}"
+        for r in data['radios']
+    ]
+    return '\n'.join(lines) or 'No radios in the scan cache yet.'
 
 
 def dialog(title, kind, prompt, *items):
@@ -463,7 +517,12 @@ def menu():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', nargs='?', default='menu', choices=['menu', 'status', 'scan', 'logs', 'doctor'])
-    action = parser.parse_args().action
+    parser.add_argument('--json', action='store_true', dest='json_output',
+                        help='Emit machine-readable JSON output for status, scan, or doctor.')
+    args = parser.parse_args()
+    action = args.action
+    if args.json_output and action not in ('status', 'scan', 'doctor'):
+        parser.error('--json is supported only with status, scan, or doctor.')
     if action == 'menu' and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.error('The menu needs a terminal. Use status, scan, logs or doctor for text output.')
     if os.geteuid():
@@ -479,11 +538,16 @@ def main():
         menu()
     elif action == 'doctor':
         ok, checks = run_doctor()
-        print(format_doctor(checks))
+        if args.json_output:
+            print(json.dumps({'ok': ok, 'interface': config['interface'], 'checks': checks}))
+        else:
+            print(format_doctor(checks))
         if not ok:
             sys.exit(1)
+    elif args.json_output:
+        print(json.dumps({'status': status_data, 'scan': scan_data}[action]()))
     else:
-        print({'status':status, 'scan':scan, 'logs':logs}[action]())
+        print({'status': status, 'scan': scan, 'logs': logs}[action]())
 
 
 if __name__ == '__main__':
