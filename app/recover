@@ -12,7 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 
 FAILED_TTL = 90
+CTRL_TIMEOUT = 5
 BOOT_ID_PATH = Path('/proc/sys/kernel/random/boot_id')
+WPA_CTRL_DIR = getattr(settings, 'WPA_CTRL_DIR', Path('/run/wpa_supplicant'))
+
+
+class ControlUnavailableError(Exception):
+    """Raised when the supplicant Unix control socket cannot be opened."""
 
 
 def read_boot_id():
@@ -140,7 +146,7 @@ def run_locked(config, interface, ROOT):
     def choose(healthy):
         # Prefer a recently observed radio. Signal breaks ties within a saved profile.
         failed = state.setdefault('failed_until', {})
-        candidates = []
+        rows = []
         for line in wpa('scan_results').splitlines()[1:]:
             fields = line.split('\t', 4)
             if len(fields) != 5:
@@ -152,9 +158,30 @@ def run_locked(config, interface, ROOT):
                     continue
                 if failed.get(radio, 0) > now:
                     continue
-                info = dict(x.split('=', 1) for x in wpa('bss', radio).splitlines() if '=' in x)
+                rows.append((name != PREFERRED, int(network_id), -int(signal), network_id, radio))
+        if not rows:
+            return None
+        candidates = []
+        bss_cache = {}
+        try:
+            ctrl = settings.ControlSocket(interface, ROOT, ctrl_dir=WPA_CTRL_DIR, timeout=CTRL_TIMEOUT)
+            ctrl.open()
+        except OSError as exc:
+            raise ControlUnavailableError from exc
+        with ctrl:
+            for row in rows:
+                radio = row[4]
+                if radio not in bss_cache:
+                    try:
+                        cmd = b'BSS ' + radio.encode('ascii')
+                        raw = ctrl.request(cmd).decode('utf-8', errors='replace')
+                    except (OSError, RuntimeError, UnicodeEncodeError):
+                        bss_cache[radio] = {}
+                    else:
+                        bss_cache[radio] = dict(x.split('=', 1) for x in raw.splitlines() if '=' in x)
+                info = bss_cache[radio]
                 if info.get('age', '').isdigit() and int(info['age']) <= 60:
-                    candidates.append((name != PREFERRED, int(network_id), -int(signal), network_id, radio))
+                    candidates.append(row)
         if candidates:
             return min(candidates)[-2:]
         return None
@@ -195,7 +222,11 @@ def run_locked(config, interface, ROOT):
             if old:
                 state.setdefault('failed_until', {})[old] = now + FAILED_TTL
 
-        target = choose(healthy)
+        try:
+            target = choose(healthy)
+        except ControlUnavailableError:
+            report('control-unavailable', 'Waiting for Wi-Fi control socket')
+            return
         if target is None:
             if healthy or not profiles:
                 return
