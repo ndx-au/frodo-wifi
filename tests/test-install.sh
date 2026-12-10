@@ -1,29 +1,43 @@
 #!/bin/sh
 set -eu
 repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+IFS= read -r version < "$repo/VERSION"
+grep -qx "    default_version=$version" "$repo/install.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-export DESTDIR="$scratch/root" FRODO_WIFI_RELEASE_DIR="$scratch/assets"
-mkdir "$scratch/bin"
+mkdir "$scratch/bin" "$scratch/build1" "$scratch/build2"
 for cmd in systemctl curl; do
     # shellcheck disable=SC2016
     printf '#!/bin/sh\necho %s >> "$DESTDIR.unexpected"\nexit 90\n' "$cmd" > "$scratch/bin/$cmd"
     chmod +x "$scratch/bin/$cmd"
 done
 export PATH="$scratch/bin:$PATH"
-"$repo/scripts/build-release.sh" v0.1.0-rc.1 "$FRODO_WIFI_RELEASE_DIR"
-for doc in LICENSE README.md CHANGELOG.md; do
-    tar -xzOf "$FRODO_WIFI_RELEASE_DIR/frodo-wifi-v0.1.0-rc.1.tar.gz" "$doc" > "$scratch/doc"
+(cd "$scratch/build1" && "$repo/scripts/build-release.sh")
+(cd "$scratch/build2" && "$repo/scripts/build-release.sh")
+export FRODO_WIFI_RELEASE_DIR="$scratch/build1/dist"
+asset="frodo-wifi-$version.tar.gz"
+cmp "$scratch/build1/dist/$asset.sha256" "$scratch/build2/dist/$asset.sha256"
+grep -qx "    default_version=$version" "$FRODO_WIFI_RELEASE_DIR/install.sh"
+"$repo/scripts/build-release.sh" v9.9.9-test "$scratch/custom"
+grep -qx "    default_version=v9.9.9-test" "$scratch/custom/install.sh"
+for doc in VERSION LICENSE README.md CHANGELOG.md; do
+    tar -xzOf "$FRODO_WIFI_RELEASE_DIR/$asset" "$doc" > "$scratch/doc"
     cmp "$repo/$doc" "$scratch/doc"
 done
+export DESTDIR="$scratch/root"
 if sh "$repo/install.sh" --enable; then exit 1; fi
 if sh "$repo/install.sh" --install-deps; then exit 1; fi
+if sh "$repo/install.sh" --uninstall --enable; then exit 1; fi
+if sh "$repo/install.sh" --uninstall --install-deps; then exit 1; fi
 if sh "$repo/install.sh" --unknown; then exit 1; fi
 test ! -e "$DESTDIR"
 install_release() {
-    (cd "$scratch" && sh < "$repo/install.sh")
+    (cd "$scratch" && sh < "$FRODO_WIFI_RELEASE_DIR/install.sh")
 }
-install_release
+uninstall_release() {
+    (cd "$scratch" && sh -s -- --uninstall < "$FRODO_WIFI_RELEASE_DIR/install.sh")
+}
+sh "$repo/install.sh"
 install_release
 lib=$DESTDIR/usr/local/lib/frodo-wifi
 bin=$DESTDIR/usr/local/bin/frodo-wifi
@@ -66,14 +80,40 @@ for states, pong, passes in [
         else:
             assert passes, (states, pong)
 PYTEST
+mkdir -p "$DESTDIR/etc/frodo-wifi"
+printf '{"interface":"wlan0"}\n' > "$DESTDIR/etc/frodo-wifi/config.json"
+# Known-bad control: uninstall must refuse to remove an unrelated regular file or foreign symlink.
+rm "$bin"
+echo conflict > "$bin"
+if uninstall_release; then exit 1; fi
+test "$(cat "$bin")" = conflict
+test -d "$lib"
+test -f "$DESTDIR/etc/frodo-wifi/config.json"
+rm "$bin"
+ln -s /tmp/unrelated-frodo-wifi "$bin"
+if uninstall_release; then exit 1; fi
+test "$(readlink "$bin")" = /tmp/unrelated-frodo-wifi
+# Restore expected symlink and verify clean + idempotent uninstall preserving config.json.
+rm "$bin"
+ln -s /usr/local/lib/frodo-wifi/frodo-wifi "$bin"
+uninstall_release
+test ! -e "$bin"
+test ! -L "$bin"
+test ! -e "$lib"
+test ! -e "$units/frodo-wifi-recovery.service"
+test ! -e "$units/frodo-wifi-recovery.timer"
+test "$(cat "$DESTDIR/etc/frodo-wifi/config.json")" = '{"interface":"wlan0"}'
+uninstall_release
+# Verify install refuses to overwrite a conflicting bin entry and rejects damaged checksums.
+install_release
 rm "$bin"
 echo preserve > "$bin"
 if install_release; then exit 1; fi
 test "$(cat "$bin")" = preserve
 export DESTDIR="$scratch/rejected"
-printf damage >> "$FRODO_WIFI_RELEASE_DIR/frodo-wifi-v0.1.0-rc.1.tar.gz"
+printf damage >> "$FRODO_WIFI_RELEASE_DIR/$asset"
 if install_release; then exit 1; fi
 test ! -e "$DESTDIR"
 test ! -e "$scratch/root.unexpected"
 test ! -e "$scratch/rejected.unexpected"
-echo 'Offline staged install passed'
+echo 'Offline staged install and uninstall passed'

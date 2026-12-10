@@ -76,9 +76,10 @@ The profile helper uses the local control socket to send credentials to the supp
 
 | Command | Output |
 | --- | --- |
-| `frodo-wifi status` | Current association, radio frequency, signal strength, IPv4 address, gateway and timer status |
-| `frodo-wifi scan` | Nearby radios with signal strength, frequency, radio address and network name |
+| `frodo-wifi status` | Current association, radio frequency, signal strength, IPv4 address, gateway and timer status (add `--json` for JSON output) |
+| `frodo-wifi scan` | Nearby radios with signal strength, frequency, radio address and network name (add `--json` for JSON output) |
 | `frodo-wifi logs` | Recent connection and recovery events from the system journal for this boot |
+| `frodo-wifi doctor` | Run backend, `rfkill`, IPv4/default-route, and `update_config=1` diagnostics (add `--json` for JSON output) |
 
 ## Configure automatic recovery
 
@@ -148,22 +149,19 @@ The release candidate specifies an interval of 15 seconds for the recovery timer
 
 To upgrade, use the installer from the desired release tag. Keep `/etc/frodo-wifi/config.json` for the new release.
 
-To remove the release:
+To remove the release while keeping `/etc/frodo-wifi/config.json` and saved `wpa_supplicant` networks:
 
-1. Disable the timer:
+```sh
+sudo sh install.sh --uninstall
+```
 
-   ```sh
-   sudo systemctl disable --now frodo-wifi-recovery.timer
-   sudo systemctl stop frodo-wifi-recovery.service
-   ```
+Or run the uninstall flag from the published installer script:
 
-2. Remove the installed program and units:
+```sh
+curl -fsSL https://raw.githubusercontent.com/ndx-au/frodo-wifi/v0.1.0-rc.1/install.sh | sudo sh -s -- --uninstall
+```
 
-   ```sh
-   sudo rm -f /usr/local/bin/frodo-wifi /etc/systemd/system/frodo-wifi-recovery.timer /etc/systemd/system/frodo-wifi-recovery.service
-   sudo rm -rf /usr/local/lib/frodo-wifi
-   sudo systemctl daemon-reload
-   ```
+If `/usr/local/bin/frodo-wifi` is not the symlink to `/usr/local/lib/frodo-wifi/frodo-wifi`, `--uninstall` refuses to remove it.
 
 <!-- ndx-ste-mode: description -->
 
@@ -181,10 +179,10 @@ The supplicant keeps its saved networks. Frodo Wi-Fi keeps its configuration in 
    sh tests/test-install.sh
    ```
 
-3. Build the release archive and checksum:
+3. Build the release archive and checksum (reads the version from `VERSION` by default):
 
    ```sh
-   sh scripts/build-release.sh v0.1.0-rc.1 dist
+   sh scripts/build-release.sh
    ```
 
 <!-- ndx-ste-mode: description -->

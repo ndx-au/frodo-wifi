@@ -4,16 +4,55 @@ main() {
     set -eu
     enable=no
     deps=no
+    uninstall=no
     for option in "$@"; do
         case "$option" in
             --enable) enable=yes ;;
             --install-deps) deps=yes ;;
-            *) echo "Usage: sh install.sh [--install-deps] [--enable]" >&2; exit 2 ;;
+            --uninstall) uninstall=yes ;;
+            *) echo "Usage: sh install.sh [--install-deps] [--enable] [--uninstall]" >&2; exit 2 ;;
         esac
     done
+    if [ "$uninstall" = yes ] && { [ "$enable" = yes ] || [ "$deps" = yes ]; }; then
+        echo "--uninstall cannot be combined with --enable or --install-deps." >&2
+        exit 2
+    fi
     if [ -n "${DESTDIR:-}" ] && { [ "$enable" = yes ] || [ "$deps" = yes ]; }; then
         echo "--enable and --install-deps require a live installation." >&2
         exit 2
+    fi
+    root=${DESTDIR:-}
+    case "$root" in ""|/*) ;; *) echo "DESTDIR must be absolute" >&2; exit 2 ;; esac
+    lib=$root/usr/local/lib/frodo-wifi
+    bin=$root/usr/local/bin/frodo-wifi
+    units=$root/etc/systemd/system
+    if [ -z "$root" ]; then
+        [ "$(id -u)" = 0 ] || { echo "Run the installer with sudo sh, or set DESTDIR to stage it." >&2; exit 1; }
+    fi
+    if [ "$uninstall" = yes ]; then
+        for cmd in readlink rm; do
+            command -v "$cmd" >/dev/null || { echo "Missing installer prerequisite: $cmd" >&2; exit 1; }
+        done
+        if [ -e "$bin" ] || [ -L "$bin" ]; then
+            target=$(readlink "$bin" 2>/dev/null || true)
+            [ "$target" = /usr/local/lib/frodo-wifi/frodo-wifi ] || {
+                echo "Existing command conflicts with $bin; refusing to remove it." >&2; exit 1;
+            }
+        fi
+        if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl disable --now frodo-wifi-recovery.timer >/dev/null 2>&1 || true
+            systemctl stop frodo-wifi-recovery.service >/dev/null 2>&1 || true
+        fi
+        if [ -L "$bin" ]; then
+            rm -f "$bin"
+        fi
+        rm -f "$units/frodo-wifi-recovery.timer" "$units/frodo-wifi-recovery.service"
+        rm -rf "$lib"
+        if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+        echo "Uninstalled frodo-wifi. Preserved configuration in $root/etc/frodo-wifi."
+        exit 0
     fi
     if [ "$deps" = yes ]; then
         [ "$(id -u)" = 0 ] || { echo "Use sudo sh for package installation." >&2; exit 1; }
@@ -28,15 +67,16 @@ main() {
         command -v curl >/dev/null || { echo "Install curl to download the release." >&2; exit 1; }
     fi
     umask 022
-    version=v0.1.0-rc.1
+    default_version=v0.1.0-rc.1
+    version=$default_version
+    if [ -f "$0" ] && [ "${0##*/}" = install.sh ]; then
+        script_dir=$(CDPATH='' cd "$(dirname "$0")" 2>/dev/null && pwd || true)
+        if [ -n "$script_dir" ] && [ -f "$script_dir/VERSION" ]; then
+            IFS= read -r version < "$script_dir/VERSION"
+        fi
+    fi
     asset=frodo-wifi-$version.tar.gz
-    root=${DESTDIR:-}
-    case "$root" in ""|/*) ;; *) echo "DESTDIR must be absolute" >&2; exit 2 ;; esac
-    lib=$root/usr/local/lib/frodo-wifi
-    bin=$root/usr/local/bin/frodo-wifi
-    units=$root/etc/systemd/system
     if [ -z "$root" ]; then
-        [ "$(id -u)" = 0 ] || { echo "Run the installer with sudo sh, or set DESTDIR to stage it." >&2; exit 1; }
         [ -x /usr/bin/python3 ] || { echo "Install python3 before installing frodo-wifi." >&2; exit 1; }
     fi
     tmp=$(mktemp -d)
@@ -59,7 +99,8 @@ main() {
         [ -s "$tmp/${file##*/}" ] || { echo "Empty release member $file" >&2; exit 1; }
     done
     if [ -e "$bin" ] || [ -L "$bin" ]; then
-        [ "$(readlink "$bin")" = /usr/local/lib/frodo-wifi/frodo-wifi ] || {
+        target=$(readlink "$bin" 2>/dev/null || true)
+        [ "$target" = /usr/local/lib/frodo-wifi/frodo-wifi ] || {
             echo "Existing command conflicts with $bin" >&2; exit 1;
         }
     fi
