@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "repository": "ndx-au/frodo-wifi",
+  "reconciled_at_utc": "2026-12-10T11:54:56Z",
+  "roadmap_path": "ROADMAP.md",
+  "roadmap_sha256": "1fd3a311601f79508d496704e63a232a7861da6c9a3273554c111f96f4580a54",
+  "flags": {
+    "missing_mappings": [],
+    "closures_lacking_evidence": [],
+    "closures_not_planned": [],
+    "unmapped_phases": [
+      "P01",
+      "P02",
+      "P03"
+    ]
+  },
+  "phases": {
+    "P00": {
+      "title": "Public Release Hygiene, CI Linting & Systemd Hardening",
+      "milestone": "M0",
+      "status": "in_progress",
+      "complete": false,
+      "exit_gates": {
+        "gate_1": {
+          "owner": "P00-S01",
+          "description": "scripts/check-backend contains no hardcoded frodo-network-retry.timer reference; README.md contains no internal STE glossary footer (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_2": {
+          "owner": "P00-S02",
+          "description": "systemd/frodo-wifi-recovery.service includes sandboxing directives and passes systemd-analyze verify / unit parser check (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_3": {
+          "owner": "P00-S03",
+          "description": ".github/workflows/check.yml runs ruff check and shellcheck alongside unit and staged-install tests on ubuntu-latest (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "integrated_exit_audit": {
+          "owner": "P00-S04",
+          "description": "Independent reviewer verification of P00 Exit Gates 1-3, known-bad controls, and CI workflow pass at final P00 revision.",
+          "verified": false,
+          "evidence_links": []
+        }
+      },
+      "required_slices": [
+        {
+          "id": "P00-S01",
+          "issue_number": 3,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/3",
+          "title": "[P00-S01] Clean public release hygiene and add systemctl timeout",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_1"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T11:54:20Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P00-S02",
+          "issue_number": 4,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/4",
+          "title": "[P00-S02] Harden systemd recovery service unit and verify directives",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_2"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T11:54:22Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P00-S03",
+          "issue_number": 5,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/5",
+          "title": "[P00-S03] Enforce ruff, shellcheck, and systemd checks in CI workflow",
+          "dependencies": [
+            "P00-S01",
+            "P00-S02"
+          ],
+          "owns_gates": [
+            "gate_3"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T11:54:30Z",
+          "eligible": false,
+          "evidence_links": []
+        },
+        {
+          "id": "P00-S04",
+          "issue_number": 6,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/6",
+          "title": "[P00-S04] Independent P00 phase-exit verification and gate audit",
+          "dependencies": [
+            "P00-S01",
+            "P00-S02",
+            "P00-S03"
+          ],
+          "owns_gates": [
+            "integrated_exit_audit"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T11:54:38Z",
+          "eligible": false,
+          "evidence_links": []
+        }
+      ]
+    },
+    "P01": {
+      "title": "Core Reliability & Recovery State Safety",
+      "milestone": "M0",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": []
+    },
+    "P02": {
+      "title": "WPA3-Personal (SAE) & Control-Socket Recovery Efficiency",
+      "milestone": "M1",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": []
+    },
+    "P03": {
+      "title": "Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling",
+      "milestone": "M1",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": []
+    }
+  }
+}

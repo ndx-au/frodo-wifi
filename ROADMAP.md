@@ -32,7 +32,11 @@
   1. `scripts/check-backend` contains no hardcoded `frodo-network-retry.timer` reference; `README.md` contains no internal STE glossary footer. *Known-bad control:* verify grep check fails when `frodo-network-retry.timer` is present.
   2. `systemd/frodo-wifi-recovery.service` includes `NoNewPrivileges=yes`, `ProtectHome=yes`, `PrivateTmp=yes`, `ProtectSystem=strict`, and `ReadWritePaths=/run/frodo-wifi` and passes `systemd-analyze verify` (or unit parser check) in CI. *Known-bad control:* verify unit check fails if `ProtectSystem=` is removed.
   3. `.github/workflows/check.yml` runs `ruff check` and `shellcheck` alongside unit and staged-install tests and passes on `ubuntu-latest`. *Known-bad control:* confirm introducing an unquoted shell variable or unused import fails CI locally.
-- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+- **Workslice mappings:**
+  - `P00-S01`: [Clean public release hygiene and add systemctl timeout](https://github.com/ndx-au/frodo-wifi/issues/3) — Dependencies: none — Owns: Exit Gate 1 (`scripts/check-backend`, `README.md`, `app/frodo-wifi:64`)
+  - `P00-S02`: [Harden systemd recovery service unit and verify directives](https://github.com/ndx-au/frodo-wifi/issues/4) — Dependencies: none — Owns: Exit Gate 2 (`systemd/frodo-wifi-recovery.service`)
+  - `P00-S03`: [Enforce ruff, shellcheck, and systemd checks in CI workflow](https://github.com/ndx-au/frodo-wifi/issues/5) — Dependencies: `P00-S01`, `P00-S02` — Owns: Exit Gate 3 (`.github/workflows/check.yml`)
+  - `P00-S04`: [Independent P00 phase-exit verification and gate audit](https://github.com/ndx-au/frodo-wifi/issues/6) — Dependencies: `P00-S01`, `P00-S02`, `P00-S03` — Owns: Integrated Phase-Exit Gate (independent verification of Gates 1–3 & known-bad controls)
 
 ### P01 — Core Reliability & Recovery State Safety
 
