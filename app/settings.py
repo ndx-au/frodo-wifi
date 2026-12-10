@@ -1,9 +1,12 @@
-"""Shared configuration for the recovery timer."""
+"""Shared configuration and control-socket helpers."""
 import json
+import socket
+import tempfile
 from pathlib import Path
 
 CONFIG = Path("/etc/frodo-wifi/config.json")
 SYS_NET = Path("/sys/class/net")
+WPA_CTRL_DIR = Path("/run/wpa_supplicant")
 
 _C_ESCAPES = {
     "\\": b"\\",
@@ -85,3 +88,51 @@ def load():
     if not isinstance(result["preferred_ssid"], str) or not Path(result["runtime_dir"]).is_absolute():
         raise ValueError("expected preferred_ssid string and absolute runtime_dir")
     return result
+
+
+class ControlSocket:
+    """Unix datagram client session for a wpa_supplicant control socket."""
+
+    def __init__(self, interface, runtime_dir, ctrl_dir=None, timeout=5):
+        self.ctrl_path = Path(ctrl_dir or WPA_CTRL_DIR) / interface
+        self.runtime_dir = runtime_dir
+        self.timeout = timeout
+        self._tmp = None
+        self._sock = None
+
+    def open(self):
+        if self._sock is not None:
+            return self
+        self._tmp = tempfile.TemporaryDirectory(dir=self.runtime_dir)
+        try:
+            self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            self._sock.settimeout(self.timeout)
+            self._sock.bind(str(Path(self._tmp.name) / "ctrl"))
+            self._sock.connect(str(self.ctrl_path))
+        except Exception:
+            self.close()
+            raise
+        return self
+
+    def close(self):
+        try:
+            if self._sock is not None:
+                self._sock.close()
+        finally:
+            self._sock = None
+            if self._tmp is not None:
+                self._tmp.cleanup()
+                self._tmp = None
+
+    def __enter__(self):
+        return self.open()
+
+    def __exit__(self, *_):
+        self.close()
+
+    def request(self, command):
+        self._sock.send(command)
+        data, _, flags, _ = self._sock.recvmsg(65536)
+        if flags & socket.MSG_TRUNC:
+            raise RuntimeError("Incomplete controller response.")
+        return data.rstrip(b"\n")

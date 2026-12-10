@@ -1,9 +1,12 @@
+import hashlib
 import os
 import runpy
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -49,14 +52,14 @@ class CliTests(unittest.TestCase):
                         b'ADD_NETWORK': b'3', b'SAVE_CONFIG': b'OK' if saved else b'FAIL'}.get(command, b'OK')
 
             if saved:
-                save(request, b'Cafe', b'password', True)
+                save(request, b'Cafe', b'secret-pass', True)
                 self.assertEqual(calls[-1], b'SAVE_CONFIG')
             else:
                 with self.assertRaisesRegex(RuntimeError, 'update_config=1'):
-                    save(request, b'Cafe', b'password', True)
+                    save(request, b'Cafe', b'secret-pass', True)
                 self.assertEqual(calls[-1], b'REMOVE_NETWORK 3')
             self.assertIn(b'SET_NETWORK 3 ssid 43616665', calls)
-            self.assertNotIn(b'password', b' '.join(calls))
+            self.assertNotIn(b'secret-pass', b' '.join(calls))
 
     def test_update_existing_profile(self):
         save = script('frodo-wifi-add')['save']
@@ -69,8 +72,192 @@ class CliTests(unittest.TestCase):
 
         save(request, b'Cafe', b'updated password', False)
         self.assertNotIn(b'ADD_NETWORK', calls)
+        self.assertIn(b'SET_NETWORK 8 key_mgmt WPA-PSK SAE', calls)
+        self.assertIn(b'SET_NETWORK 8 sae_password ' + b'updated password'.hex().encode(), calls)
         self.assertIn(b'SET_NETWORK 8 scan_ssid 0', calls)
+        self.assertNotIn(b'updated password', b' '.join(calls))
         self.assertEqual(calls[-1], b'SAVE_CONFIG')
+
+    def test_save_wpa3_transition_and_wpa2_fallback(self):
+        save = script('frodo-wifi-add')['save']
+        password = b'correct-horse-battery'
+        expected_key = hashlib.pbkdf2_hmac('sha1', password, b'Cafe', 4096, 32).hex().encode()
+        expected_sae = password.hex().encode()
+
+        # 1. Full WPA2/WPA3 transition support (SAE + 802.11w optional PMF + PBKDF2 PSK)
+        calls = []
+
+        def request_sae(command):
+            calls.append(command)
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                    b'ADD_NETWORK': b'4'}.get(command, b'OK')
+
+        save(request_sae, b'Cafe', password, False)
+        self.assertIn(b'SET_NETWORK 4 key_mgmt WPA-PSK SAE', calls)
+        self.assertIn(b'SET_NETWORK 4 sae_password ' + expected_sae, calls)
+        self.assertIn(b'SET_NETWORK 4 ieee80211w 1', calls)
+        self.assertIn(b'SET_NETWORK 4 psk ' + expected_key, calls)
+        self.assertNotIn(password, b' '.join(calls))
+
+        # 2. Fallback to WPA2-PSK when supplicant rejects SAE key_mgmt
+        calls = []
+
+        def request_no_sae(command):
+            calls.append(command)
+            if command == b'SET_NETWORK 4 key_mgmt WPA-PSK SAE':
+                return b'FAIL'
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                    b'ADD_NETWORK': b'4'}.get(command, b'OK')
+
+        save(request_no_sae, b'Cafe', password, False)
+        self.assertIn(b'SET_NETWORK 4 key_mgmt WPA-PSK', calls)
+        self.assertIn(b'SET_NETWORK 4 psk ' + expected_key, calls)
+        self.assertFalse(any(b'sae_password' in c or b'ieee80211w' in c for c in calls))
+
+        # 3. Fallback to WPA2-PSK when supplicant rejects sae_password
+        calls = []
+
+        def request_no_sae_pw(command):
+            calls.append(command)
+            if command.startswith(b'SET_NETWORK 4 sae_password '):
+                return b'FAIL'
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                    b'ADD_NETWORK': b'4'}.get(command, b'OK')
+
+        save(request_no_sae_pw, b'Cafe', password, False)
+        self.assertIn(b'SET_NETWORK 4 key_mgmt WPA-PSK', calls)
+        self.assertEqual(calls[-1], b'SAVE_CONFIG')
+
+        # 4. IEEE 802.11w rejection does not abort WPA3/WPA2 setup
+        calls = []
+
+        def request_no_pmf(command):
+            calls.append(command)
+            if command == b'SET_NETWORK 4 ieee80211w 1':
+                return b'FAIL'
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                    b'ADD_NETWORK': b'4'}.get(command, b'OK')
+
+        save(request_no_pmf, b'Cafe', password, False)
+        self.assertEqual(calls[-1], b'SAVE_CONFIG')
+
+    def test_save_rollback_preserves_original_error(self):
+        save = script('frodo-wifi-add')['save']
+        for rollback_response in (b'FAIL', OSError('socket gone')):
+            with self.subTest(rollback=rollback_response):
+                calls = []
+
+                def request(command, calls=calls, rollback_response=rollback_response):
+                    calls.append(command)
+                    if command == b'SAVE_CONFIG':
+                        return b'FAIL'
+                    if command == b'REMOVE_NETWORK 5':
+                        if isinstance(rollback_response, Exception):
+                            raise rollback_response
+                        return rollback_response
+                    return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                            b'ADD_NETWORK': b'5'}.get(command, b'OK')
+
+                with self.assertRaises(RuntimeError) as ctx:
+                    save(request, b'Cafe', b'password', False)
+                self.assertIn('update_config=1', str(ctx.exception))
+                self.assertIn('Cleanup failed:', str(ctx.exception))
+                self.assertIn('update_config=1', str(ctx.exception.__cause__))
+                self.assertEqual(calls[-1], b'REMOVE_NETWORK 5')
+
+        # Existing profile update: preserve SAVE_CONFIG error if RECONFIGURE raises OSError
+        calls = []
+
+        def request_update(command):
+            calls.append(command)
+            if command == b'SAVE_CONFIG':
+                return b'FAIL'
+            if command == b'RECONFIGURE':
+                raise OSError('reload socket broken')
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags\n8\tCafe\tany\t',
+                    b'GET_NETWORK 8 ssid': b'"Cafe"'}.get(command, b'OK')
+
+        with self.assertRaises(RuntimeError) as ctx:
+            save(request_update, b'Cafe', b'password', False)
+        self.assertIn('update_config=1', str(ctx.exception))
+        self.assertIn('Reload failed', str(ctx.exception))
+        self.assertEqual(calls[-1], b'RECONFIGURE')
+
+    def test_known_bad_passphrase_and_declined_set_network(self):
+        save = script('frodo-wifi-add')['save']
+        for bad_pw in (b'1234567', b'a' * 64, b'bad\x00pass', b'bad\npass', b'bad\rpass'):
+            with self.subTest(bad_pw_len=len(bad_pw)):
+                calls = []
+                with self.assertRaisesRegex(ValueError, '8–63 bytes'):
+                    save(lambda cmd, calls=calls: calls.append(cmd) or b'OK', b'Cafe', bad_pw, False)
+                self.assertEqual(calls, [])
+
+        for declined in (b'SET_NETWORK 6 scan_ssid 0', b'SET_NETWORK 6 key_mgmt WPA-PSK', b'SET_NETWORK 6 psk '):
+            with self.subTest(declined=declined):
+                calls = []
+
+                def request(command, calls=calls, declined=declined):
+                    calls.append(command)
+                    if command == b'SET_NETWORK 6 key_mgmt WPA-PSK SAE' and declined == b'SET_NETWORK 6 key_mgmt WPA-PSK':
+                        return b'FAIL'
+                    if command.startswith(declined):
+                        return b'FAIL'
+                    return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                            b'ADD_NETWORK': b'6'}.get(command, b'OK')
+
+                with self.assertRaisesRegex(RuntimeError, 'Controller declined SET_NETWORK'):
+                    save(request, b'Cafe', b'password', False)
+                self.assertEqual(calls[-1], b'REMOVE_NETWORK 6')
+
+    def test_control_socket_session_and_msg_trunc(self):
+        settings = script('settings.py')
+        ControlSocket = settings['ControlSocket']
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ctrl_dir = root / 'wpa'
+            run_dir = root / 'run'
+            ctrl_dir.mkdir()
+            run_dir.mkdir()
+            received = []
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            server.bind(str(ctrl_dir / 'wifi0'))
+            server.settimeout(0.2)
+            stop = threading.Event()
+
+            def serve():
+                while not stop.is_set():
+                    try:
+                        data, addr = server.recvfrom(4096)
+                    except TimeoutError:
+                        continue
+                    received.append((addr, data))
+                    server.sendto(b'OK\n', addr)
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                with ControlSocket('wifi0', run_dir, ctrl_dir=ctrl_dir, timeout=1) as ctrl:
+                    self.assertEqual(ctrl.request(b'PING'), b'OK')
+                    self.assertEqual(ctrl.request(b'SAVE_CONFIG'), b'OK')
+                self.assertEqual(len(received), 2)
+                self.assertEqual(received[0][0], received[1][0])
+                self.assertEqual(list(run_dir.iterdir()), [])
+            finally:
+                stop.set()
+                thread.join(timeout=2)
+                server.close()
+
+        # Verify MSG_TRUNC raises RuntimeError and cleans up runtime_dir
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            fake_sock = Mock()
+            fake_sock.recvmsg.return_value = (b'truncated', [], socket.MSG_TRUNC, None)
+            with patch.object(settings['socket'], 'socket', return_value=fake_sock):
+                with ControlSocket('wifi0', run_dir, ctrl_dir=run_dir, timeout=1) as ctrl:
+                    with self.assertRaisesRegex(RuntimeError, 'Incomplete controller response'):
+                        ctrl.request(b'PING')
+            fake_sock.close.assert_called_once()
+            self.assertEqual(list(run_dir.iterdir()), [])
 
     def test_checkout_cannot_auto_sudo(self):
         main = script('frodo-wifi')['main']

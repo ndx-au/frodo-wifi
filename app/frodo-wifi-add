@@ -4,18 +4,30 @@ import fcntl
 import getpass
 import hashlib
 import os
-import socket
 import sys
-import tempfile
 import warnings
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
+import settings  # noqa: E402
 from settings import load  # noqa: E402
 
 
+def validate_ssid(ssid):
+    if not 1 <= len(ssid) <= 32 or any(c in ssid for c in (0, 10, 13)):
+        raise ValueError('Enter an SSID of 1–32 bytes without newline or NUL.')
+
+
+def validate_password(password):
+    if not 8 <= len(password) <= 63 or any(c in password for c in (0, 10, 13)):
+        raise ValueError('Enter a WPA-Personal passphrase of 8–63 bytes.')
+
+
 def save(request, ssid, password, hidden):
+    validate_ssid(ssid)
+    validate_password(password)
+
     def ok(command):
         if request(command) != b'OK':
             if command == b'SAVE_CONFIG':
@@ -42,6 +54,7 @@ def save(request, ssid, password, hidden):
     if len(matches) > 1:
         raise RuntimeError('Multiple profiles match this SSID. Resolve the duplicates first.')
     key = hashlib.pbkdf2_hmac('sha1', password, ssid, 4096, 32).hex().encode()
+    sae_password = password.hex().encode()
     ident = matches[0] if matches else request(b'ADD_NETWORK')
     if not ident.isdigit():
         raise RuntimeError('Cannot create profile.')
@@ -49,17 +62,29 @@ def save(request, ssid, password, hidden):
     try:
         if not matches:
             ok(prefix + b'ssid ' + ssid.hex().encode())
-        ok(prefix + b'key_mgmt WPA-PSK')
         ok(prefix + b'scan_ssid ' + (b'1' if hidden else b'0'))
+        if request(prefix + b'key_mgmt WPA-PSK SAE') == b'OK' and request(prefix + b'sae_password ' + sae_password) == b'OK':
+            # Optional PMF lets WPA3-SAE negotiate PMF while still allowing WPA2-only APs.
+            request(prefix + b'ieee80211w 1')
+        else:
+            ok(prefix + b'key_mgmt WPA-PSK')
         ok(prefix + b'psk ' + key)
         if not matches:
             ok(b'ENABLE_NETWORK ' + ident + b' no-connect')
         ok(b'SAVE_CONFIG')
     except (RuntimeError, OSError) as exc:
         if not matches:
-            ok(b'REMOVE_NETWORK ' + ident)
-        elif request(b'RECONFIGURE') != b'OK':
-            raise RuntimeError(f'{exc} Reload failed. Check the active profile.') from exc
+            try:
+                ok(b'REMOVE_NETWORK ' + ident)
+            except (RuntimeError, OSError) as rollback_exc:
+                raise RuntimeError(f'{exc} Cleanup failed: {rollback_exc}') from exc
+        else:
+            try:
+                reloaded = request(b'RECONFIGURE') == b'OK'
+            except OSError as reload_exc:
+                raise RuntimeError(f'{exc} Reload failed. Check the active profile.') from reload_exc
+            if not reloaded:
+                raise RuntimeError(f'{exc} Reload failed. Check the active profile.') from exc
         raise
 
 
@@ -70,36 +95,27 @@ def main():
     if not config["interface"] or not (Path("/sys/class/net") / config["interface"]).is_dir():
         raise RuntimeError("No wireless interface found. Configure interface in /etc/frodo-wifi/config.json.")
     ssid = input('Network name (exact SSID): ').encode()
-    if not 1 <= len(ssid) <= 32 or any(c in ssid for c in (0, 10, 13)):
-        raise ValueError('Enter an SSID of 1–32 bytes without newline or NUL.')
+    validate_ssid(ssid)
     with warnings.catch_warnings():
         warnings.simplefilter('error', getpass.GetPassWarning)
         password = getpass.getpass('Wi-Fi password (hidden): ').encode()
         if password != getpass.getpass('Confirm password: ').encode():
             raise ValueError('Passwords differ.')
-    if not 8 <= len(password) <= 63 or any(c in password for c in (0, 10, 13)):
-        raise ValueError('Enter a WPA-Personal passphrase of 8–63 bytes.')
+    validate_password(password)
     hidden = input('Hidden SSID? [y/N]: ').strip().lower() in ('y', 'yes')
     root = Path(config['runtime_dir'])
     root.mkdir(mode=0o700, exist_ok=True)
-    with (root / 'lock').open('a') as lock, tempfile.TemporaryDirectory(dir=root) as tmp:
+    with (root / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(5)
-            sock.bind(str(Path(tmp) / 'ctrl'))
-            try:
-                sock.connect(str(Path('/run/wpa_supplicant') / config['interface']))
-            except OSError as exc:
-                raise RuntimeError('Cannot access the supplicant control socket. Check the configured interface, ctrl_interface and socket permissions.') from exc
-
-            def request(command):
-                sock.send(command)
-                data, _, flags, _ = sock.recvmsg(65536)
-                if flags & socket.MSG_TRUNC:
-                    raise RuntimeError('Incomplete controller response.')
-                return data.rstrip(b'\n')
-
-            save(request, ssid, password, hidden)
+        ctrl = settings.ControlSocket(config['interface'], root)
+        try:
+            ctrl.open()
+        except OSError as exc:
+            raise RuntimeError('Cannot access the supplicant control socket. Check the configured interface, ctrl_interface and socket permissions.') from exc
+        try:
+            save(ctrl.request, ssid, password, hidden)
+        finally:
+            ctrl.close()
         (root / 'state.json').unlink(missing_ok=True)
     print('Wi-Fi profile saved.')
 
