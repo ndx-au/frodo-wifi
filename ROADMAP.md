@@ -47,7 +47,12 @@
   2. `app/recover` matches C-escaped non-ASCII SSIDs (e.g. `Café Wi-Fi`) against `preferred_ssid` and `scan_results`. *Known-bad control:* verify mismatched SSIDs are not selected.
   3. `app/recover` prunes expired `failed_until` entries and resets stale monotonic timestamps when `saved_ts > now` (simulated reboot with persistent `runtime_dir`). *Known-bad control:* verify an active unexpired `failed_until` entry (same boot) still skips the failed BSSID.
   4. Full unit test suite + staged install test pass with new regression tests for all three fixes.
-- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+- **Workslice mappings:**
+  - `P01-S01`: [Handle empty journalctl matches gracefully in frodo-wifi logs](https://github.com/ndx-au/frodo-wifi/issues/7) — Dependencies: none — Owns: Exit Gate 1 (`app/frodo-wifi`, `tests/test_cli.py`)
+  - `P01-S02`: [Decode C-escaped non-ASCII SSIDs in recover and verify frodo-wifi](https://github.com/ndx-au/frodo-wifi/issues/8) — Dependencies: none — Owns: Exit Gate 2 (`app/recover`, `app/frodo-wifi`, `tests/test_recovery.py`)
+  - `P01-S03`: [Prune expired failed_until entries and guard monotonic clock regression across reboots](https://github.com/ndx-au/frodo-wifi/issues/9) — Dependencies: none — Owns: Exit Gate 3 (`app/recover`, `tests/test_recovery.py`)
+  - `P01-S04`: [Independent P01 software verification and Exit Gate 4 audit](https://github.com/ndx-au/frodo-wifi/issues/10) — Dependencies: `P01-S01`, `P01-S02`, `P01-S03` — Owns: Exit Gate 4 & Integrated Software Phase-Exit Audit (independent verification of Gates 1–4, regression tests, CI, & known-bad controls)
+  - `P01-S05`: [M0 external qualification: live recovery timer smoke test on standalone wpa_supplicant host](https://github.com/ndx-au/frodo-wifi/issues/11) — Dependencies: `P01-S04` — Owns: `M0` External Qualification (`P01` live-host gate)
 
 ### P02 — WPA3-Personal (SAE) & Control-Socket Recovery Efficiency
 

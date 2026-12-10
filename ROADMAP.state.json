@@ -1,15 +1,14 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T12:06:24Z",
+  "reconciled_at_utc": "2026-12-10T12:10:00Z",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "1fd3a311601f79508d496704e63a232a7861da6c9a3273554c111f96f4580a54",
+  "roadmap_sha256": "3cfa268e53a876e80e60654ee9a1b5894bd6a04f7de2970809504291cd8218e3",
   "flags": {
     "missing_mappings": [],
     "closures_lacking_evidence": [],
     "closures_not_planned": [],
     "unmapped_phases": [
-      "P01",
       "P02",
       "P03"
     ]
@@ -143,9 +142,130 @@
     "P01": {
       "title": "Core Reliability & Recovery State Safety",
       "milestone": "M0",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": []
+      "exit_gates": {
+        "gate_1": {
+          "owner": "P01-S01",
+          "description": "frodo-wifi logs returns a clean empty-state message when journalctl --grep exits with code 1 and empty stdout (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_2": {
+          "owner": "P01-S02",
+          "description": "app/recover matches C-escaped non-ASCII SSIDs against preferred_ssid and scan_results, and app/frodo-wifi is verified for consistent SSID handling (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_3": {
+          "owner": "P01-S03",
+          "description": "app/recover prunes expired failed_until entries and resets stale monotonic timestamps when saved_ts > now across reboots (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_4": {
+          "owner": "P01-S04",
+          "description": "Full unit test suite and staged install test pass with new regression tests for all three P01 fixes.",
+          "verified": false,
+          "evidence_links": []
+        },
+        "integrated_software_exit_audit": {
+          "owner": "P01-S04",
+          "description": "Independent reviewer verification of P01 Exit Gates 1-4, known-bad controls, ruff/shellcheck/systemd checks, and CI workflow pass at final P01 implementation revision.",
+          "verified": false,
+          "evidence_links": []
+        },
+        "m0_external_qualification": {
+          "owner": "P01-S05",
+          "description": "M0 external qualification: staged install and live recovery timer smoke test on a standalone wpa_supplicant Linux host.",
+          "verified": false,
+          "evidence_links": []
+        }
+      },
+      "required_slices": [
+        {
+          "id": "P01-S01",
+          "issue_number": 7,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/7",
+          "title": "[P01-S01] Handle empty journalctl matches gracefully in frodo-wifi logs",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_1"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:08:22Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P01-S02",
+          "issue_number": 8,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/8",
+          "title": "[P01-S02] Decode C-escaped non-ASCII SSIDs in recover and verify frodo-wifi",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_2"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:08:33Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P01-S03",
+          "issue_number": 9,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/9",
+          "title": "[P01-S03] Prune expired failed_until entries and guard monotonic clock regression across reboots",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_3"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:08:45Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P01-S04",
+          "issue_number": 10,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/10",
+          "title": "[P01-S04] Independent P01 software verification and Exit Gate 4 audit",
+          "dependencies": [
+            "P01-S01",
+            "P01-S02",
+            "P01-S03"
+          ],
+          "owns_gates": [
+            "gate_4",
+            "integrated_software_exit_audit"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:08:55Z",
+          "eligible": false,
+          "evidence_links": []
+        },
+        {
+          "id": "P01-S05",
+          "issue_number": 11,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/11",
+          "title": "[P01-S05] M0 external qualification: live recovery timer smoke test on standalone wpa_supplicant host",
+          "dependencies": [
+            "P01-S04"
+          ],
+          "owns_gates": [
+            "m0_external_qualification"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:09:07Z",
+          "eligible": false,
+          "evidence_links": []
+        }
+      ]
     },
     "P02": {
       "title": "WPA3-Personal (SAE) & Control-Socket Recovery Efficiency",
