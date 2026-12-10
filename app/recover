@@ -11,6 +11,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 
+FAILED_TTL = 90
+BOOT_ID_PATH = Path('/proc/sys/kernel/random/boot_id')
+
+
+def read_boot_id():
+    try:
+        return BOOT_ID_PATH.read_text().strip() or None
+    except OSError:
+        return None
+
 
 def run(args, timeout=8):
     try:
@@ -41,6 +51,45 @@ def run_locked(config, interface, ROOT):
         state = json.loads(statefile.read_text())
     except (OSError, ValueError):
         state = {}
+    if not isinstance(state, dict):
+        state = {}
+
+    now = time.monotonic()
+    boot_id = read_boot_id()
+
+    def is_num(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    monotonic_keys = ('monotonic_at', 'loss_since', 'attempt_started', 'scan_at')
+    regressed = (
+        (boot_id is not None and 'boot_id' in state and state.get('boot_id') != boot_id)
+        or any(
+            key in state and (not is_num(state[key]) or state[key] > now)
+            for key in monotonic_keys
+        )
+    )
+    raw_failed = state.get('failed_until')
+    if not regressed and 'monotonic_at' not in state and isinstance(raw_failed, dict):
+        regressed = any(
+            not is_num(until) or until > now + FAILED_TTL
+            for until in raw_failed.values()
+        )
+    if regressed:
+        for key in (*monotonic_keys, 'failed_until'):
+            state.pop(key, None)
+    else:
+        failed = state.get('failed_until')
+        if isinstance(failed, dict):
+            state['failed_until'] = {
+                bssid: until for bssid, until in failed.items()
+                if is_num(until) and until > now
+            }
+        elif 'failed_until' in state:
+            state['failed_until'] = {}
+
+    if boot_id is not None:
+        state['boot_id'] = boot_id
+    state['monotonic_at'] = now
 
     def wpa(*args):
         return run(['wpa_cli', '-i', interface, *args])
@@ -74,7 +123,6 @@ def run_locked(config, interface, ROOT):
         return
     PREFERRED = config['preferred_ssid']
     GRACE = config['grace_seconds']
-    now = time.monotonic()
     profiles = {}
     pins = {}
     for line in wpa('list_networks').splitlines()[1:]:
@@ -145,7 +193,7 @@ def run_locked(config, interface, ROOT):
                 return
             old = state.pop('last_radio', None)
             if old:
-                state.setdefault('failed_until', {})[old] = now + 90
+                state.setdefault('failed_until', {})[old] = now + FAILED_TTL
 
         target = choose(healthy)
         if target is None:

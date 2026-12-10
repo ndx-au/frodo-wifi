@@ -107,6 +107,65 @@ class RecoveryTests(unittest.TestCase):
         calls = self.tick(200)
         self.assertFalse(any(c[0] == "select_network" for c in calls))
 
+    def test_failed_until_pruning_and_reboot_monotonic_guard(self):
+        self.configure(preferred_ssid="pref", grace_seconds=0)
+        run_dir = self.root / "run"
+        run_dir.mkdir(exist_ok=True)
+        statefile = run_dir / "state.json"
+
+        # 1. Expired failed_until entries are pruned on every tick while active same-boot entries stay.
+        statefile.write_text(json.dumps({
+            "monotonic_at": 1000,
+            "loss_since": 950,
+            "scan_at": 990,
+            "failed_until": {"aa": 999, "bb": 1000, "cc": 1050, "bad": "nan"},
+        }))
+        self.status = "id=1\nbssid=cc\nwpa_state=COMPLETED"
+        (self.net / "wifi0/carrier").write_text("1")
+        self.tick(1000)
+        saved = json.loads(statefile.read_text())
+        self.assertEqual(saved["failed_until"], {"cc": 1050})
+
+        # 2. Simulated reboot (saved_ts > now) clears stale monotonic timestamps and lockouts
+        # so scans and radio selection recover instead of remaining locked out.
+        self.status = ""
+        statefile.write_text(json.dumps({
+            "loss_since": 10000,
+            "attempt_started": 10000,
+            "scan_at": 10000,
+            "failed_until": {"cc": 10090},
+        }))
+        calls = self.tick(10)
+        self.assertIn(("scan",), calls)
+        self.assertIn(("bssid", "1", "cc"), calls)
+        self.assertIn(("select_network", "1"), calls)
+        saved = json.loads(statefile.read_text())
+        self.assertEqual(saved.get("failed_until", {}), {})
+        self.assertEqual(saved["scan_at"], 10)
+
+        # 3. Boot-id mismatch also resets stale monotonic state even if uptime > saved_ts.
+        statefile.write_text(json.dumps({
+            "boot_id": "prior-boot-uuid",
+            "monotonic_at": 5,
+            "scan_at": 5,
+            "attempt_started": 5,
+            "failed_until": {"cc": 95},
+        }))
+        calls = self.tick(50)
+        self.assertIn(("scan",), calls)
+        self.assertIn(("bssid", "1", "cc"), calls)
+        self.assertIn(("select_network", "1"), calls)
+
+        # 4. Known-bad control: on the same boot (no clock regression), an active unexpired
+        # failed_until entry still skips the failed BSSID (cc skipped in favor of bb).
+        self.configure(preferred_ssid="pref")
+        statefile.unlink()
+        self.tick(100)
+        self.tick(130)
+        calls = self.tick(175)
+        self.assertIn(("bssid", "1", "bb"), calls)
+        self.assertNotIn(("bssid", "1", "cc"), calls)
+
     def test_isolated_executable(self):
         # Copy the real entry point beside a fixture config with no adapter.
         entry = self.root / "recover"
