@@ -191,6 +191,8 @@ The supplicant keeps its saved networks. Frodo Wi-Fi keeps its configuration in 
 
 The development CLI is in `app/frodo-wifi`. The recovery policy is in `app/recover`. The staged installer test uses a temporary directory.
 
+For development workflow, roadmap, and progress history, see [AGENTS.md](AGENTS.md), [ROADMAP.md](ROADMAP.md), and [.progress/README.md](.progress/README.md). This repository uses [dotProgress](https://github.com/ndx-au/dotProgress) (MIT License, see [.progress/LICENSE](.progress/LICENSE)).
+
 ## glossary candidates
 
 | term | pos | meaning | do_not_write | surfaces | reason |

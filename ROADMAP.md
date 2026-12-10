@@ -1,0 +1,65 @@
+# Roadmap — Frodo Wi-Fi
+
+- **Authoritative audit & intent:** [docs/overhaul-audit.md](docs/overhaul-audit.md) (audited at `ed77176`), [README.md](README.md)
+- **Strategic scope:** Narrow, hardened headless Linux Wi-Fi stability & recovery tool for standalone `wpa_supplicant` hosts (sticky BSSID pinning + DHCP/default-route-aware failover/return + minimal console UI).
+- **Explicit exclusions:** Do **not** expand the `whiptail` TUI to compete with `impala` (`iwd`), `wlctl`, or `nmtui` (`NetworkManager`); do **not** add `NetworkManager` or `iwd` backend support; do **not** introduce third-party Python runtime dependencies.
+
+## Milestones
+
+### M0 — v0.1.0 GA Hardening
+- **User outcome:** A clean, reliable, public-ready `v0.1.0` release with zero homelab/drafting leakage, safe recovery state persistence across reboots, working empty-journal log viewing, non-ASCII SSID support, hardened systemd execution, and automated shell/Python linting in CI.
+- **Contributing phases:** `P00`, `P01`
+- **Dependencies:** None (green baseline at `ed77176`).
+- **Release criteria:** All `P00` and `P01` exit gates pass with known-bad controls verified; `python3 -m unittest discover -s tests -p 'test_*.py' -v`, `sh tests/test-install.sh`, `shellcheck`, and `ruff` pass on CI (`ubuntu-latest`).
+- **External qualification:** Staged install + live recovery timer smoke test on a standalone `wpa_supplicant` Linux host (recorded on the `P01` gate issue).
+
+### M1 — v0.2.0 Modern Wi-Fi, Diagnostics & Lifecycle
+- **User outcome:** Support modern WPA3-Personal (SAE) networks, eliminate N+1 `wpa_cli` subprocess overhead in recovery, provide one-command diagnostics (`frodo-wifi doctor`) and machine-readable output (`--json`), and offer clean uninstallation (`install.sh --uninstall`).
+- **Contributing phases:** `P02`, `P03`
+- **Dependencies:** `M0` complete (`P01` exited).
+- **Release criteria:** All `P02` and `P03` exit gates pass with known-bad controls verified; release artifact builds reproducibly from a single version source of truth.
+- **External qualification:** WPA3-Personal (SAE) association and `frodo-wifi doctor` verification on a real Linux Wi-Fi adapter (recorded on the `P03` gate issue).
+
+---
+
+## Phases
+
+### P00 — Public Release Hygiene, CI Linting & Systemd Hardening
+
+- **Milestone and entry conditions:** `M0`. Entry requires clean `main` with `ndx-dev` workflow normalized.
+- **Outcome and scope:** Remove homelab and internal drafting artifacts, harden the systemd recovery unit, add missing subprocess timeouts, and enforce `shellcheck` + `ruff` in CI. Covers audit items: `scripts/check-backend:16-21`, `README.md:194-202`, `app/frodo-wifi:64`, `systemd/frodo-wifi-recovery.service:1-9`, and CI linting gap. Excludes protocol or state-machine changes (`P01`/`P02`).
+- **Exit gates:**
+  1. `scripts/check-backend` contains no hardcoded `frodo-network-retry.timer` reference; `README.md` contains no internal STE glossary footer. *Known-bad control:* verify grep check fails when `frodo-network-retry.timer` is present.
+  2. `systemd/frodo-wifi-recovery.service` includes `NoNewPrivileges=yes`, `ProtectHome=yes`, `PrivateTmp=yes`, `ProtectSystem=strict`, and `ReadWritePaths=/run/frodo-wifi` and passes `systemd-analyze verify` (or unit parser check) in CI. *Known-bad control:* verify unit check fails if `ProtectSystem=` is removed.
+  3. `.github/workflows/check.yml` runs `ruff check` and `shellcheck` alongside unit and staged-install tests and passes on `ubuntu-latest`. *Known-bad control:* confirm introducing an unquoted shell variable or unused import fails CI locally.
+- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+
+### P01 — Core Reliability & Recovery State Safety
+
+- **Milestone and entry conditions:** `M0`. Entry requires `P00` complete.
+- **Outcome and scope:** Fix concrete runtime defects in `frodo-wifi` and `recover`: graceful empty-journal handling for `frodo-wifi logs` (`app/frodo-wifi:73-78`), C-escaped non-ASCII SSID decoding (`app/recover:80-102`), pruning expired `failed_until` entries and guarding `time.monotonic()` regression across reboots (`app/recover:94,140-147`). Excludes WPA3/SAE and socket refactoring (`P02`).
+- **Exit gates:**
+  1. `frodo-wifi logs` returns a clean empty-state message when `journalctl --grep` exits with code `1` and empty stdout. *Known-bad control:* verify genuine `journalctl` failure (non-empty stderr or exit code `2`) still raises an error.
+  2. `app/recover` matches C-escaped non-ASCII SSIDs (e.g. `Café Wi-Fi`) against `preferred_ssid` and `scan_results`. *Known-bad control:* verify mismatched SSIDs are not selected.
+  3. `app/recover` prunes expired `failed_until` entries and resets stale monotonic timestamps when `saved_ts > now` (simulated reboot with persistent `runtime_dir`). *Known-bad control:* verify an active unexpired `failed_until` entry (same boot) still skips the failed BSSID.
+  4. Full unit test suite + staged install test pass with new regression tests for all three fixes.
+- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+
+### P02 — WPA3-Personal (SAE) & Control-Socket Recovery Efficiency
+
+- **Milestone and entry conditions:** `M1`. Entry requires `M0` (`P01`) complete.
+- **Outcome and scope:** Add WPA3-Personal (`SAE` / `WPA-PSK SAE`) support in `app/frodo-wifi-add` (`app/frodo-wifi-add:52`) with safe rollback error preservation (`app/frodo-wifi-add:58-63`), and replace the N+1 `wpa_cli bss` subprocess loop in `app/recover:106-108` with a single Unix control-socket session.
+- **Exit gates:**
+  1. `app/frodo-wifi-add` configures WPA2/WPA3-Personal profiles cleanly and preserves the original `SAVE_CONFIG` error if rollback `REMOVE_NETWORK` also fails. *Known-bad control:* verify invalid passphrase length or declined `SET_NETWORK` still aborts without leaving an orphaned network ID.
+  2. `app/recover` queries `bss` metadata over a single control-socket session with zero per-BSSID `wpa_cli` subprocess spawns. *Known-bad control:* verify stale BSS entries (`age > 60`) are still excluded from selection.
+- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+
+### P03 — Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling
+
+- **Milestone and entry conditions:** `M1`. Entry requires `P02` complete.
+- **Outcome and scope:** Add `frodo-wifi doctor` (wrapping `check-backend`, `rfkill`, DHCP/route, and `update_config=1` checks), `--json` output for `status` and `scan`, a single version source of truth across `install.sh` and `scripts/build-release.sh`, and `install.sh --uninstall`.
+- **Exit gates:**
+  1. `frodo-wifi doctor` reports pass/fail per check and exits non-zero when a prerequisite or backend check fails. *Known-bad control:* verify simulated missing control socket causes `doctor` to exit non-zero with actionable remediation.
+  2. `frodo-wifi status --json` and `frodo-wifi scan --json` emit valid, schema-consistent JSON. *Known-bad control:* verify invalid flags still fail cleanly with non-zero exit code.
+  3. `DESTDIR=... sh install.sh --uninstall` removes installed binaries, libraries, and systemd units while preserving `/etc/frodo-wifi/config.json`. *Known-bad control:* verify uninstall does not delete an unrelated conflicting `/usr/local/bin/frodo-wifi`.
+- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
