@@ -1,5 +1,7 @@
 # Frodo Wi-Fi
 
+[![CI](https://github.com/ndx-au/frodo-wifi/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/ndx-au/frodo-wifi/actions/workflows/check.yml) [![Release candidate](https://img.shields.io/github/v/release/ndx-au/frodo-wifi?include_prereleases&label=release)](https://github.com/ndx-au/frodo-wifi/releases) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 <!-- ndx-ste-mode: description -->
 
 Frodo Wi-Fi helps you connect a headless Linux computer to Wi-Fi from a terminal. You can use the menu at a local console or over SSH. The menu shows the network name, the radio and its signal strength. It also shows the IPv4 address, its default gateway and recent connection events.
@@ -10,12 +12,18 @@ The optional recovery timer keeps a working radio selected. After a short interr
 | --- | --- | --- |
 | [v0.1.0-rc.1](https://github.com/ndx-au/frodo-wifi/releases/tag/v0.1.0-rc.1) | [Release notes](CHANGELOG.md) | [MIT license](LICENSE) |
 
+**Topics** · [Linux](https://github.com/topics/linux) · [Headless](https://github.com/topics/headless) · [Wi-Fi](https://github.com/topics/wifi) · [Terminal UI](https://github.com/topics/tui) · [systemd](https://github.com/topics/systemd)
+
+## Install with a local agent
+
+Give your local agent this repository URL and ask it to install Frodo Wi-Fi. The [agent entry point](AGENTS.md) links to an [optional setup skill](.agents/skills/frodo-wifi-setup/SKILL.md). The skill checks the target host and reports the expected changes. To get a report alone, ask “Will this work here? Show me what would change.”
+
 ## Install on Linux
 
 <!-- ndx-ste-mode: procedure -->
 
 1. Make sure that a standalone `wpa_supplicant` manages the Wi-Fi adapter. Use your existing DHCP client for IPv4. If NetworkManager or iwd manages the adapter, keep that network manager.
-2. On Debian or Ubuntu, use one command to install the packages and start automatic recovery.
+2. Choose the installation mode. For automatic recovery on Debian or Ubuntu, install the packages and start the timer:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/ndx-au/frodo-wifi/v0.1.0-rc.1/install.sh | sudo sh -s -- --install-deps --enable
