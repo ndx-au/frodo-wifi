@@ -192,13 +192,3 @@ The supplicant keeps its saved networks. Frodo Wi-Fi keeps its configuration in 
 The development CLI is in `app/frodo-wifi`. The recovery policy is in `app/recover`. The staged installer test uses a temporary directory.
 
 For development workflow, roadmap, and progress history, see [AGENTS.md](AGENTS.md), [ROADMAP.md](ROADMAP.md), and [.progress/README.md](.progress/README.md). This repository uses [dotProgress](https://github.com/ndx-au/dotProgress) (MIT License, see [.progress/LICENSE](.progress/LICENSE)).
-
-## glossary candidates
-
-| term | pos | meaning | do_not_write | surfaces | reason |
-|---|---|---|---|---|---|
-| network name | noun | The SSID of a Wi-Fi network. | — | product | User-facing term for SSID. |
-| radio address | noun | The BSSID of an access point radio. | — | product | User-facing term for BSSID. |
-| recovery timer | noun | The systemd timer that schedules a connection test. | — | product | Missing term for the optional timer. |
-
-Owner: Librarian at <librarian@ndx.au>

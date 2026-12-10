@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from subprocess import TimeoutExpired
 import sys
 import syslog
 import time
@@ -61,7 +62,10 @@ def status():
         signal = fields(wpa('signal_poll')).get('RSSI', '')
     except RuntimeError:
         signal = ''
-    timer = subprocess.run(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer']).returncode
+    try:
+        timer = subprocess.run(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer'], timeout=10).returncode
+    except (OSError, TimeoutExpired):
+        timer = 1
     return '\n'.join([f'Wi-Fi       {state}', 'Network     ' + clean(info.get('ssid', '—')),
                       'Radio       ' + info.get('bssid', '—') + (' at ' + info['freq'] + ' MHz' if 'freq' in info else ''),
                       'Signal      ' + (signal + ' dBm' if signal else '—'),

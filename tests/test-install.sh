@@ -47,12 +47,13 @@ from unittest.mock import patch
 
 probe = runpy.run_path(str(Path(sys.argv[1]) / "check-backend"))["check"]
 for states, pong, passes in [
-    ("inactive\ninactive\ninactive", "PONG", True),
-    ("active\ninactive\ninactive", "PONG", False),
-    ("inactive\nactive\ninactive", "PONG", False),
-    ("inactive\ninactive\nactive", "PONG", False),
+    ("inactive\ninactive", "PONG", True),
+    ("inactive\nfailed", "PONG", True),
+    ("active\ninactive", "PONG", False),
+    ("inactive\nactive", "PONG", False),
+    ("inactive", "PONG", False),
     ("", "PONG", False),
-    ("inactive\ninactive\ninactive", "FAIL", False),
+    ("inactive\ninactive", "FAIL", False),
 ]:
     with patch.dict(probe.__globals__, load=lambda: {"interface": "test0"}), \
          patch("shutil.which", return_value="/fake/tool"), \

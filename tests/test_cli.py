@@ -26,6 +26,18 @@ class CliTests(unittest.TestCase):
         self.assertIn('7s grace', output)
         self.assertNotIn('preferred', output)
 
+    def test_status_systemctl_timeout_and_oserror(self):
+        status = script('frodo-wifi')['status']
+        for exc in (subprocess.TimeoutExpired(['systemctl'], 10), OSError('systemctl missing')):
+            with self.subTest(exc=type(exc).__name__):
+                run = Mock(side_effect=exc)
+                with patch.dict(status.__globals__, config=dict(interface='lo', preferred_ssid='', grace_seconds=7),
+                                wpa=Mock(return_value=''), command=Mock(return_value='[]')), \
+                     patch.object(status.__globals__['subprocess'], 'run', run):
+                    output = status()
+                run.assert_called_once_with(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer'], timeout=10)
+                self.assertIn('Recovery    inactive', output)
+
     def test_save_and_permission_failure(self):
         save = script('frodo-wifi-add')['save']
         for saved in (True, False):

@@ -14,11 +14,10 @@ def check():
         if not shutil.which(cmd):
             sys.exit(f"Install the package providing {cmd} before enabling recovery.")
     state = subprocess.check_output(["systemctl", "show", "--property=ActiveState",
-                                     "--value", "NetworkManager.service", "iwd.service",
-                                     "frodo-network-retry.timer"],
+                                     "--value", "NetworkManager.service", "iwd.service"],
                                     text=True, timeout=10).split()
-    if len(state) != 3 or any(s not in ("inactive", "failed") for s in state):
-        sys.exit("Recovery requires standalone wpa_supplicant. Stop competing managers or the legacy Frodo retry timer before activation.")
+    if len(state) != 2 or any(s not in ("inactive", "failed") for s in state):
+        sys.exit("Recovery requires standalone wpa_supplicant. Stop competing managers before activation.")
     interface = load()["interface"]
     if not interface:
         sys.exit("No Wi-Fi interface found. Check the adapter or set interface in /etc/frodo-wifi/config.json.")
