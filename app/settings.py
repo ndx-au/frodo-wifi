@@ -5,6 +5,63 @@ from pathlib import Path
 CONFIG = Path("/etc/frodo-wifi/config.json")
 SYS_NET = Path("/sys/class/net")
 
+_C_ESCAPES = {
+    "\\": b"\\",
+    '"': b'"',
+    "'": b"'",
+    "?": b"?",
+    "a": b"\a",
+    "b": b"\b",
+    "e": b"\x1b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_OCT_DIGITS = frozenset("01234567")
+
+
+def decode_ssid(text):
+    """Decode wpa_cli C-escaped SSID text (printf_encode) into a UTF-8 string."""
+    if "\\" not in text:
+        return text
+    out = bytearray()
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch != "\\" or i + 1 >= n:
+            out.extend(ch.encode("utf-8"))
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt in _C_ESCAPES:
+            out.extend(_C_ESCAPES[nxt])
+            i += 2
+        elif nxt == "x":
+            end = i + 2
+            while end < min(i + 4, n) and text[end] in _HEX_DIGITS:
+                end += 1
+            if end > i + 2:
+                out.append(int(text[i + 2:end], 16))
+                i = end
+            else:
+                out.extend(b"\\x")
+                i += 2
+        elif nxt in _OCT_DIGITS:
+            end = i + 2
+            while end < min(i + 4, n) and text[end] in _OCT_DIGITS and int(text[i + 1:end + 1], 8) <= 255:
+                end += 1
+            out.append(int(text[i + 1:end], 8))
+            i = end
+        else:
+            out.extend(b"\\")
+            out.extend(nxt.encode("utf-8"))
+            i += 2
+    return bytes(out).decode("utf-8", errors="replace")
+
 
 def load():
     try:

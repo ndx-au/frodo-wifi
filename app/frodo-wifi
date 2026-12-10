@@ -14,6 +14,7 @@ from subprocess import TimeoutExpired
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
+import settings  # noqa: E402
 from settings import load  # noqa: E402
 
 os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
@@ -67,7 +68,7 @@ def status():
         timer = subprocess.run(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer'], timeout=10).returncode
     except (OSError, TimeoutExpired):
         timer = 1
-    return '\n'.join([f'Wi-Fi       {state}', 'Network     ' + clean(info.get('ssid', '—')),
+    return '\n'.join([f'Wi-Fi       {state}', 'Network     ' + clean(settings.decode_ssid(info.get('ssid', '—'))),
                       'Radio       ' + info.get('bssid', '—') + (' at ' + info['freq'] + ' MHz' if 'freq' in info else ''),
                       'Signal      ' + (signal + ' dBm' if signal else '—'),
                       'IPv4        ' + (', '.join(ips) or '—'),
@@ -104,7 +105,7 @@ def scan():
         parts = line.split('\t', 4)
         if len(parts) == 5:
             radio, freq, dbm, _, ssid = parts
-            rows.append((int(dbm), f'{dbm:>4} dBm   {freq} MHz   {radio}   {clean(ssid) or "(hidden)"}'))
+            rows.append((int(dbm), f'{dbm:>4} dBm   {freq} MHz   {radio}   {clean(settings.decode_ssid(ssid)) or "(hidden)"}'))
     return '\n'.join(s for _, s in sorted(rows, reverse=True)) or 'No radios in the scan cache yet.'
 
 
@@ -123,7 +124,7 @@ def dialog(title, kind, prompt, *items):
 
 
 def profiles():
-    return {p[0]: p[1] for row in wpa('list_networks').splitlines()[1:]
+    return {p[0]: settings.decode_ssid(p[1]) for row in wpa('list_networks').splitlines()[1:]
             if len(p := row.split('\t')) >= 3 and p[0].isdigit()}
 
 

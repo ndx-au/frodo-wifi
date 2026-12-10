@@ -25,6 +25,7 @@ class RecoveryTests(unittest.TestCase):
             self.addCleanup(mock.stop)
         self.calls = []
         self.status = ""
+        self.networks = "header\n0\tother\tany\n1\tpref\tany"
         self.scan = "header\naa\t2412\t-10\t[]\tother\nbb\t2412\t-70\t[]\tpref\ncc\t2412\t-40\t[]\tpref"
         self.configure()
 
@@ -39,7 +40,7 @@ class RecoveryTests(unittest.TestCase):
             return '[{"gateway":"192.0.2.2"}]'
         self.assertEqual(args[:3], ["wpa_cli", "-i", "wifi0"])
         return {"ping": "PONG", "status": self.status, "scan_results": self.scan,
-                "bss": "age=10", "list_networks": "header\n0\tother\tany\n1\tpref\tany"}.get(args[3], "OK")
+                "bss": "age=10", "list_networks": self.networks}.get(args[3], "OK")
 
     def tick(self, now):
         self.calls.clear()
@@ -69,6 +70,42 @@ class RecoveryTests(unittest.TestCase):
         (self.net / "wired0").mkdir()
         (self.net / "wired0/carrier").write_text("1")
         self.assertFalse(any(c[0] in ("bssid", "scan", "select_network") for c in self.tick(110)))
+
+    def test_decode_escaped_ssids(self):
+        self.assertEqual(settings.decode_ssid(r"Caf\xc3\xa9 Wi-Fi"), "Café Wi-Fi")
+        self.assertEqual(settings.decode_ssid(r'My \"Wi\\Fi\"\t\n\r\e'), 'My "Wi\\Fi"\t\n\r\x1b')
+        self.assertEqual(settings.decode_ssid(r"\303\251\040\400"), "é  0")
+        self.assertEqual(settings.decode_ssid(r"bad\xff\xfeutf8"), "bad\ufffd\ufffdutf8")
+        self.assertEqual(settings.decode_ssid(r"plain\xz\q\\"), "plain\\xz\\q\\")
+
+    def test_non_ascii_escaped_ssid_matching_and_rejection(self):
+        self.configure(preferred_ssid="Café Wi-Fi")
+        self.networks = "header\n0\tother\tany\n1\tCaf\\xc3\\xa9 Wi-Fi\tany\n2\tMy \\\"Wi\\\\Fi\\\"\tany"
+        self.scan = (
+            "header\n"
+            "aa\t2412\t-20\t[]\tother\n"
+            "dd\t2412\t-50\t[]\tCaf\\xc3\\xa9 Wi-Fi\n"
+            "ee\t2412\t-30\t[]\tMy \\\"Wi\\\\Fi\\\"\n"
+        )
+        self.tick(100)
+        calls = self.tick(130)
+        self.assertIn(("bssid", "1", "dd"), calls)
+        self.assertIn(("select_network", "1"), calls)
+
+        # Known-bad control: when healthy on another profile, mismatched SSIDs
+        # (missing accent / different UTF-8 / escaped prefix) are never selected.
+        self.status = "id=0\nbssid=aa\nwpa_state=COMPLETED"
+        (self.net / "wifi0/carrier").write_text("1")
+        self.networks = "header\n0\tother\tany\n1\tCaf\\xc3\\xa9 Wi-Fi\tany"
+        self.scan = (
+            "header\n"
+            "aa\t2412\t-20\t[]\tother\n"
+            "bb\t2412\t-25\t[]\tCafe Wi-Fi\n"
+            "cc\t2412\t-30\t[]\tOther\\xc3\\xa9\n"
+            "ff\t2412\t-30\t[]\tCaf\\xc3\\xa9 Wi-Fi 2\n"
+        )
+        calls = self.tick(200)
+        self.assertFalse(any(c[0] == "select_network" for c in calls))
 
     def test_isolated_executable(self):
         # Copy the real entry point beside a fixture config with no adapter.

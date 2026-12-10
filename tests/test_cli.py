@@ -12,7 +12,7 @@ APP = Path(__file__).resolve().parents[1] / 'app'
 
 
 def script(name):
-    with patch.dict(sys.modules, settings=Mock()), patch.object(sys, 'path', sys.path[:]):
+    with patch.dict(sys.modules), patch.object(sys, 'path', sys.path[:]):
         return runpy.run_path(str(APP / name))
 
 
@@ -108,6 +108,34 @@ class CliTests(unittest.TestCase):
                                   return_value=subprocess.CompletedProcess(['journalctl'], returncode, stdout='', stderr=stderr)):
                     with self.assertRaisesRegex(RuntimeError, pattern):
                         logs()
+
+    def test_status_scan_and_profiles_decode_escaped_ssids(self):
+        ns = script('frodo-wifi')
+        status = ns['status']
+        scan = ns['scan']
+        profiles = ns['profiles']
+        wpa_outputs = {
+            ('status',): 'wpa_state=COMPLETED\nssid=Caf\\xc3\\xa9 Wi-Fi\nbssid=aa:bb:cc:dd:ee:ff\nfreq=2412',
+            ('signal_poll',): 'RSSI=-52',
+            ('scan',): 'OK',
+            ('scan_results',): 'bssid / frequency / signal level / flags / ssid\naa:bb:cc:dd:ee:ff\t2412\t-52\t[WPA2-PSK-CCMP]\tCaf\\xc3\\xa9 Wi-Fi\n11:22:33:44:55:66\t2437\t-60\t[WPA2-PSK-CCMP]\tMy \\"Wi\\\\Fi\\"',
+            ('list_networks',): 'network id / ssid / bssid / flags\n0\tCaf\\xc3\\xa9 Wi-Fi\tany\t[CURRENT]\n1\tMy \\"Wi\\\\Fi\\"\tany\t',
+        }
+        with patch.dict(status.__globals__, config=dict(interface='lo', preferred_ssid='Café Wi-Fi', grace_seconds=7),
+                        wpa=lambda *args: wpa_outputs[args],
+                        command=Mock(return_value='[]'),
+                        require_interface=Mock(),
+                        subprocess=Mock()), \
+             patch.object(status.__globals__['time'], 'sleep'):
+            status_out = status()
+            scan_out = scan()
+            profiles_out = profiles()
+
+        self.assertIn('Network     Café Wi-Fi', status_out)
+        self.assertIn('Café Wi-Fi', scan_out)
+        self.assertIn('My "Wi\\Fi"', scan_out)
+        self.assertNotIn('\\xc3\\xa9', status_out + scan_out)
+        self.assertEqual(profiles_out, {'0': 'Café Wi-Fi', '1': 'My "Wi\\Fi"'})
 
     def test_isolated_shebang_via_symlink(self):
         with tempfile.TemporaryDirectory() as temp:

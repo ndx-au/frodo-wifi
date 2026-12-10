@@ -81,7 +81,7 @@ def run_locked(config, interface, ROOT):
         fields = line.split('\t')
         if len(fields) >= 3 and fields[0].isdigit():
             network_id, ssid, pin = fields[:3]
-            profiles[network_id] = ssid
+            profiles[network_id] = settings.decode_ssid(ssid)
             pins[network_id] = pin
 
     def set_pin(network_id, radio):
@@ -98,6 +98,7 @@ def run_locked(config, interface, ROOT):
             if len(fields) != 5:
                 continue
             radio, _, signal, _, ssid = fields
+            ssid = settings.decode_ssid(ssid)
             for network_id, name in profiles.items():
                 if name != ssid or (healthy and name != PREFERRED):
                     continue
