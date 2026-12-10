@@ -88,6 +88,27 @@ class CliTests(unittest.TestCase):
         self.assertIn('No wireless interface', dialog.call_args_list[1].args[-1])
         self.assertEqual(dialog.call_args_list[3].args[-1], 'Journal entry')
 
+    def test_logs_empty_match_success_and_failures(self):
+        logs = script('frodo-wifi')['logs']
+        with patch.object(logs.__globals__['subprocess'], 'run',
+                          return_value=subprocess.CompletedProcess(['journalctl'], 1, stdout='', stderr='')):
+            self.assertEqual(logs(), 'No recent Wi-Fi events for this boot.')
+
+        with patch.object(logs.__globals__['subprocess'], 'run',
+                          return_value=subprocess.CompletedProcess(['journalctl'], 0, stdout='  2026-12-10 Wi-Fi ready \n', stderr='')):
+            self.assertEqual(logs(), '2026-12-10 Wi-Fi ready')
+
+        for returncode, stderr, pattern in (
+            (2, 'Failed to open system journal', 'Failed to open system journal'),
+            (1, 'journalctl: invalid option', 'journalctl: invalid option'),
+            (2, '', 'journalctl failed'),
+        ):
+            with self.subTest(returncode=returncode, stderr=stderr):
+                with patch.object(logs.__globals__['subprocess'], 'run',
+                                  return_value=subprocess.CompletedProcess(['journalctl'], returncode, stdout='', stderr=stderr)):
+                    with self.assertRaisesRegex(RuntimeError, pattern):
+                        logs()
+
     def test_isolated_shebang_via_symlink(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

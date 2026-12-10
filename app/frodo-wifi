@@ -76,11 +76,19 @@ def status():
 
 
 def logs():
-    return command('journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '60',
-                   'SYSLOG_IDENTIFIER=frodo-wifi', '+',
-                   '_SYSTEMD_UNIT=frodo-wifi-recovery.service',
-                   '+', 'SYSLOG_IDENTIFIER=wpa_supplicant',
-                   '--grep', 'CTRL-EVENT-(CONNECTED|DISCONNECTED)|Trying saved|Trying .* on |Wi-Fi|Ethernet|[Mm]anual|[Pp]rofile|holding current radio')
+    args = (
+        'journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '60',
+        'SYSLOG_IDENTIFIER=frodo-wifi', '+',
+        '_SYSTEMD_UNIT=frodo-wifi-recovery.service',
+        '+', 'SYSLOG_IDENTIFIER=wpa_supplicant',
+        '--grep', 'CTRL-EVENT-(CONNECTED|DISCONNECTED)|Trying saved|Trying .* on |Wi-Fi|Ethernet|[Mm]anual|[Pp]rofile|holding current radio',
+    )
+    p = subprocess.run(args, text=True, capture_output=True, timeout=10, errors='replace')
+    if p.returncode == 1 and not p.stdout.strip() and not p.stderr.strip():
+        return 'No recent Wi-Fi events for this boot.'
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or f'{args[0]} failed')
+    return p.stdout.strip() or 'No recent Wi-Fi events for this boot.'
 
 
 def scan():
