@@ -4,13 +4,13 @@ import fcntl
 import ipaddress
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-import sys
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import settings
+import settings  # noqa: E402
+
 
 def run(args, timeout=8):
     try:

@@ -3,13 +3,14 @@ set -eu
 repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-export DESTDIR=$scratch/root FRODO_WIFI_RELEASE_DIR=$scratch/assets
+export DESTDIR="$scratch/root" FRODO_WIFI_RELEASE_DIR="$scratch/assets"
 mkdir "$scratch/bin"
 for cmd in systemctl curl; do
+    # shellcheck disable=SC2016
     printf '#!/bin/sh\necho %s >> "$DESTDIR.unexpected"\nexit 90\n' "$cmd" > "$scratch/bin/$cmd"
     chmod +x "$scratch/bin/$cmd"
 done
-export PATH=$scratch/bin:$PATH
+export PATH="$scratch/bin:$PATH"
 "$repo/scripts/build-release.sh" v0.1.0-rc.1 "$FRODO_WIFI_RELEASE_DIR"
 for doc in LICENSE README.md CHANGELOG.md; do
     tar -xzOf "$FRODO_WIFI_RELEASE_DIR/frodo-wifi-v0.1.0-rc.1.tar.gz" "$doc" > "$scratch/doc"
@@ -69,7 +70,7 @@ rm "$bin"
 echo preserve > "$bin"
 if install_release; then exit 1; fi
 test "$(cat "$bin")" = preserve
-export DESTDIR=$scratch/rejected
+export DESTDIR="$scratch/rejected"
 printf damage >> "$FRODO_WIFI_RELEASE_DIR/frodo-wifi-v0.1.0-rc.1.tar.gz"
 if install_release; then exit 1; fi
 test ! -e "$DESTDIR"

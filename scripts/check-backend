@@ -1,12 +1,12 @@
 #!/usr/bin/python3 -I
 """Read-only preflight for the recovery service and manual setup."""
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from settings import load
+from settings import load  # noqa: E402
 
 
 def check():

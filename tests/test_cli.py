@@ -1,11 +1,11 @@
-from pathlib import Path
 import os
 import runpy
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 APP = Path(__file__).resolve().parents[1] / 'app'
@@ -43,7 +43,7 @@ class CliTests(unittest.TestCase):
         for saved in (True, False):
             calls = []
 
-            def request(command):
+            def request(command, calls=calls, saved=saved):
                 calls.append(command)
                 return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
                         b'ADD_NETWORK': b'3', b'SAVE_CONFIG': b'OK' if saved else b'FAIL'}.get(command, b'OK')

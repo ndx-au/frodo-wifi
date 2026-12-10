@@ -1,10 +1,10 @@
 import configparser
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 UNIT_PATH = Path(__file__).resolve().parents[1] / "systemd" / "frodo-wifi-recovery.service"
 

@@ -4,17 +4,18 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
-from subprocess import TimeoutExpired
 import sys
 import syslog
 import time
+from pathlib import Path
+from subprocess import TimeoutExpired
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
-from settings import load
+from settings import load  # noqa: E402
+
 os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
 
 

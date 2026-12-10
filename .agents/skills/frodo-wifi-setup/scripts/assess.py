@@ -3,7 +3,6 @@
 import ipaddress
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
@@ -11,6 +10,7 @@ import socket
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 SEARCH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TOOLS = ("cat", "cp", "install", "ln", "mkdir", "mktemp", "mv", "readlink", "rm",

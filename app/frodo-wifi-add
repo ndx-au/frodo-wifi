@@ -4,15 +4,15 @@ import fcntl
 import getpass
 import hashlib
 import os
-from pathlib import Path
 import socket
 import sys
 import tempfile
 import warnings
+from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
-from settings import load
+from settings import load  # noqa: E402
 
 
 def save(request, ssid, password, hidden):
