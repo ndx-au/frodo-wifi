@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T12:35:14Z",
+  "reconciled_at_utc": "2026-12-10T12:45:40Z",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "04cd43fb94d2e0feae66db0a6f2387d02b4a9a79aff144d2cdc411f0d15e4938",
   "flags": {
@@ -401,32 +401,45 @@
         "gate_1": {
           "owner": "P03-S01",
           "description": "frodo-wifi doctor reports pass/fail per check (check-backend, rfkill, DHCP/IPv4 route, update_config=1) and exits non-zero when a prerequisite or backend check fails (with known-bad control for missing control socket).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/15#issuecomment-7586348530",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         "gate_2": {
           "owner": "P03-S02",
           "description": "frodo-wifi status --json and frodo-wifi scan --json emit valid, schema-consistent JSON (with known-bad control for invalid flags).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/16#issuecomment-7586389819",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         "gate_3": {
           "owner": "P03-S03",
           "description": "Single version source of truth across install.sh and scripts/build-release.sh produces reproducible release artifacts, and DESTDIR=... sh install.sh --uninstall removes installed binaries, libraries, and systemd units while preserving /etc/frodo-wifi/config.json (with known-bad control for conflicting /usr/local/bin/frodo-wifi).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/17#issuecomment-7586459502",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         "integrated_software_exit_audit": {
           "owner": "P03-S04",
           "description": "Independent reviewer verification of P03 Exit Gates 1-3, reproducible single-version release build, known-bad controls, ruff/shellcheck/systemd checks, and CI workflow pass at final P03 software revision.",
           "verified": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/18#issuecomment-7586465716"
+          ]
         },
         "m1_external_qualification": {
           "owner": "P03-S05",
           "description": "M1 external qualification: WPA3-Personal (SAE) association and frodo-wifi doctor verification on a real Linux Wi-Fi adapter.",
           "verified": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/19#issuecomment-7586466777"
+          ]
         }
       },
       "required_slices": [
@@ -439,11 +452,14 @@
           "owns_gates": [
             "gate_1"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:34:31Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:40:53Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/15#issuecomment-7586348530",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         {
           "id": "P03-S02",
@@ -454,11 +470,14 @@
           "owns_gates": [
             "gate_2"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:34:33Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:42:33Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/16#issuecomment-7586389819",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         {
           "id": "P03-S03",
@@ -469,11 +488,14 @@
           "owns_gates": [
             "gate_3"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:34:35Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:45:20Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/17#issuecomment-7586459502",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48548788588"
+          ]
         },
         {
           "id": "P03-S04",
@@ -490,9 +512,11 @@
           ],
           "state": "open",
           "state_reason": null,
-          "updated_at": "2026-12-10T12:34:46Z",
-          "eligible": false,
-          "evidence_links": []
+          "updated_at": "2026-12-10T12:45:33Z",
+          "eligible": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/18#issuecomment-7586465716"
+          ]
         },
         {
           "id": "P03-S05",
@@ -507,9 +531,11 @@
           ],
           "state": "open",
           "state_reason": null,
-          "updated_at": "2026-12-10T12:34:57Z",
+          "updated_at": "2026-12-10T12:45:35Z",
           "eligible": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/19#issuecomment-7586466777"
+          ]
         }
       ]
     }
