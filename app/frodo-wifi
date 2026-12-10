@@ -1,0 +1,206 @@
+#!/usr/bin/python3 -I
+"""Interactive Wi-Fi console."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import syslog
+import time
+
+APP_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(APP_DIR))
+from settings import load
+os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+
+
+def command(*args, timeout=10):
+    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, errors='replace')
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or f'{args[0]} failed')
+    return p.stdout.strip()
+
+
+def wpa(*args):
+    value = command('wpa_cli', '-i', config['interface'], *args)
+    if value.startswith(('FAIL', 'UNKNOWN COMMAND')):
+        raise RuntimeError(f'Wi-Fi controller declined {args[0]}')
+    return value
+
+
+def clean(text):
+    return ''.join(c if c.isprintable() else '?' for c in text)
+
+
+def fields(output):
+    return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+
+
+def require_interface():
+    name = config['interface']
+    if not name or not (Path('/sys/class/net') / name).is_dir():
+        raise RuntimeError('No wireless interface found. Configure interface in /etc/frodo-wifi/config.json.')
+
+
+def status():
+    require_interface()
+    try:
+        info = fields(wpa('status'))
+    except RuntimeError:
+        info = {}
+    addr = json.loads(command('ip', '-j', '-4', 'addr', 'show', 'dev', config['interface']))
+    ips = [a['local'] for dev in addr for a in dev['addr_info'] if a['scope'] == 'global']
+    routes = json.loads(command('ip', '-j', '-4', 'route', 'show', 'default', 'dev', config['interface']))
+    state = info.get('wpa_state', 'controller unavailable')
+    if state == 'COMPLETED':
+        state = 'Connected' if ips and routes else 'Associated; waiting for an IPv4 route'
+    try:
+        signal = fields(wpa('signal_poll')).get('RSSI', '')
+    except RuntimeError:
+        signal = ''
+    timer = subprocess.run(['systemctl', 'is-active', '--quiet', 'frodo-wifi-recovery.timer']).returncode
+    return '\n'.join([f'Wi-Fi       {state}', 'Network     ' + clean(info.get('ssid', '—')),
+                      'Radio       ' + info.get('bssid', '—') + (' at ' + info['freq'] + ' MHz' if 'freq' in info else ''),
+                      'Signal      ' + (signal + ' dBm' if signal else '—'),
+                      'IPv4        ' + (', '.join(ips) or '—'),
+                      'Gateway     ' + ', '.join(r.get('gateway', '—') for r in routes or [{}]),
+                      'Recovery    ' + ('active' if timer == 0 else 'inactive') + (f" · {clean(config['preferred_ssid'])} preferred" if config['preferred_ssid'] else '') + f" · {config['grace_seconds']}s grace"]).rstrip()
+
+
+def logs():
+    return command('journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '60',
+                   'SYSLOG_IDENTIFIER=frodo-wifi', '+',
+                   '_SYSTEMD_UNIT=frodo-wifi-recovery.service',
+                   '+', 'SYSLOG_IDENTIFIER=wpa_supplicant',
+                   '--grep', 'CTRL-EVENT-(CONNECTED|DISCONNECTED)|Trying saved|Trying .* on |Wi-Fi|Ethernet|[Mm]anual|[Pp]rofile|holding current radio')
+
+
+def scan():
+    require_interface()
+    try:
+        wpa('scan')
+    except RuntimeError as exc:
+        if 'declined' not in str(exc):
+            raise
+    time.sleep(2)
+    rows = []
+    for line in wpa('scan_results').splitlines()[1:]:
+        parts = line.split('\t', 4)
+        if len(parts) == 5:
+            radio, freq, dbm, _, ssid = parts
+            rows.append((int(dbm), f'{dbm:>4} dBm   {freq} MHz   {radio}   {clean(ssid) or "(hidden)"}'))
+    return '\n'.join(s for _, s in sorted(rows, reverse=True)) or 'No radios in the scan cache yet.'
+
+
+def dialog(title, kind, prompt, *items):
+    size = shutil.get_terminal_size()
+    h, w = min(size.lines-2, 24), min(size.columns-2, 94)
+    if h < 12 or w < 40:
+        raise RuntimeError('Enlarge the terminal to at least 42 columns and 14 rows.')
+    args = ['whiptail', '--title', title, *(['--scrolltext'] if kind == '--msgbox' and len(prompt.splitlines()) > h-8 else []), kind, prompt, str(h), str(w)]
+    if kind == '--menu':
+        args += [str(min(len(items)//2, max(3, h-10))), *items]
+    result = subprocess.run(args, stderr=subprocess.PIPE, text=True)
+    if result.returncode not in (0, 1, 255):
+        raise RuntimeError('Could not open the terminal menu.')
+    return result.stderr if result.returncode == 0 else None
+
+
+def profiles():
+    return {p[0]: p[1] for row in wpa('list_networks').splitlines()[1:]
+            if len(p := row.split('\t')) >= 3 and p[0].isdigit()}
+
+
+def connect():
+    require_interface()
+    command(str(APP_DIR / 'check-backend'))
+    saved = profiles()
+    if not saved:
+        return 'No saved networks. Choose Add or update a network first.'
+    items = [v for i, name in saved.items() for v in (i, clean(name))]
+    target = dialog('Saved networks', '--menu', 'Choose a network', *items)
+    if target is None:
+        return None
+    name = saved[target]
+    prompt = f'Connect to {clean(name)}? Switching can drop SSH.'
+    if dialog('Connect', '--yesno', prompt) is None:
+        return None
+    root = Path(config['runtime_dir'])
+    root.mkdir(mode=0o700, exist_ok=True)
+    with (root/'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if profiles().get(target) != name:
+            return 'Saved networks changed. Open the list again.'
+        info = fields(wpa('status'))
+        if info.get('id') == target and info.get('wpa_state') == 'COMPLETED':
+            return 'Already associated.\n\n' + status()
+        syslog.syslog('Manual connection requested for ' + clean(name))
+        wpa('bssid', target, '00:00:00:00:00:00')
+        wpa('select_network', target)
+        wpa('reconnect')
+    for _ in range(12):
+        info = fields(wpa('status'))
+        if info.get('id') == target and info.get('wpa_state') == 'COMPLETED':
+            return status()
+        time.sleep(1)
+    return 'Connection requested. Check Status or Recent events for progress.'
+
+
+def menu():
+    while True:
+        choice = dialog('Wi-Fi', '--menu', 'Choose an action',
+                        '1', 'Connection status', '2', 'Show nearby radios',
+                        '3', 'Connect to a saved network', '4', 'Add or update a network',
+                        '5', 'Recent connection and recovery events', '6', 'Quit')
+        if choice in (None, '6'):
+            return
+        try:
+            if choice == '4':
+                require_interface()
+                command(str(APP_DIR / 'check-backend'))
+                if dialog('Save a Wi-Fi profile', '--yesno', 'Save credentials for this network?') is None:
+                    continue
+                p = subprocess.run([str(APP_DIR / 'frodo-wifi-add')])
+                if p.returncode:
+                    raise RuntimeError('Profile setup did not finish.')
+                syslog.syslog('Wi-Fi profile saved using local menu')
+                msg = 'Profile saved. Use Connect to a saved network to join it.'
+            else:
+                msg = {'1':status, '2':scan, '3':connect, '5':logs}[choice]()
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+            msg = str(exc)
+        if msg:
+            dialog('Wi-Fi', '--msgbox', msg)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', nargs='?', default='menu', choices=['menu', 'status', 'scan', 'logs'])
+    action = parser.parse_args().action
+    if action == 'menu' and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.error('The menu needs a terminal. Use status, scan or logs for text output.')
+    if os.geteuid():
+        installed = Path('/usr/local/bin/frodo-wifi')
+        trusted = Path('/usr/local/lib/frodo-wifi/frodo-wifi')
+        if Path(__file__).resolve() != trusted or installed.resolve() != trusted:
+            raise RuntimeError('Automatic sudo requires the installed /usr/local/bin/frodo-wifi.')
+        os.execv('/usr/bin/sudo', ['sudo', '--', str(installed), action])
+    global config
+    config = load()
+    syslog.openlog('frodo-wifi')
+    if action == 'menu':
+        menu()
+    else:
+        print({'status':status, 'scan':scan, 'logs':logs}[action]())
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        sys.exit(str(exc))
+    except (KeyboardInterrupt, EOFError):
+        sys.exit(1)

@@ -1,0 +1,170 @@
+#!/usr/bin/python3 -I
+"""Rank saved Wi-Fi profiles and hold the selected radio through transient outages. Invoked by a systemd timer."""
+import fcntl
+import ipaddress
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import settings
+
+def run(args, timeout=8):
+    try:
+        p = subprocess.run(args, text=True, capture_output=True, timeout=timeout)
+        return p.stdout.strip() if p.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+def main():
+    config = settings.load()
+    interface = config['interface']
+    if not interface:
+        return
+    ROOT = Path(config['runtime_dir'])
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    with (ROOT / 'lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        run_locked(config, interface, ROOT)
+
+
+def run_locked(config, interface, ROOT):
+    statefile = ROOT / 'state.json'
+    try:
+        state = json.loads(statefile.read_text())
+    except (OSError, ValueError):
+        state = {}
+
+    def wpa(*args):
+        return run(['wpa_cli', '-i', interface, *args])
+
+    def usable(iface):
+        try:
+            if (settings.SYS_NET / iface / 'carrier').read_text().strip() != '1':
+                return False
+            entries = json.loads(run(['ip', '-j', '-4', 'address', 'show', 'dev', iface]) or '[]')
+            addresses = [a['local'] for e in entries for a in e.get('addr_info', [])
+                         if a.get('scope') == 'global' and not ipaddress.ip_address(a['local']).is_link_local]
+            routes = json.loads(run(['ip', '-j', '-4', 'route', 'show', 'default', 'dev', iface]) or '[]')
+            return bool(addresses and any(r.get('gateway') and 'linkdown' not in r.get('flags', []) for r in routes))
+        except (OSError, ValueError, KeyError):
+            return False
+
+    def report(mode, message):
+        if state.get('mode') != mode:
+            print(message, flush=True)
+        state['mode'] = mode
+
+    def save():
+        temp = statefile.with_suffix('.tmp')
+        temp.write_text(json.dumps(state) + '\n')
+        temp.replace(statefile)
+
+    status = dict(line.split('=', 1) for line in wpa('status').splitlines() if '=' in line)
+    if wpa('ping') != 'PONG':
+        report('control-unavailable', 'Waiting for Wi-Fi control socket')
+        save()
+        return
+    PREFERRED = config['preferred_ssid']
+    GRACE = config['grace_seconds']
+    now = time.monotonic()
+    profiles = {}
+    pins = {}
+    for line in wpa('list_networks').splitlines()[1:]:
+        fields = line.split('\t')
+        if len(fields) >= 3 and fields[0].isdigit():
+            network_id, ssid, pin = fields[:3]
+            profiles[network_id] = ssid
+            pins[network_id] = pin
+
+    def set_pin(network_id, radio):
+        if pins.get(network_id) == (radio or 'any'):
+            return True
+        return wpa('bssid', network_id, radio or '00:00:00:00:00:00') == 'OK'
+
+    def choose(healthy):
+        # Prefer a recently observed radio. Signal breaks ties within a saved profile.
+        failed = state.setdefault('failed_until', {})
+        candidates = []
+        for line in wpa('scan_results').splitlines()[1:]:
+            fields = line.split('\t', 4)
+            if len(fields) != 5:
+                continue
+            radio, _, signal, _, ssid = fields
+            for network_id, name in profiles.items():
+                if name != ssid or (healthy and name != PREFERRED):
+                    continue
+                if failed.get(radio, 0) > now:
+                    continue
+                info = dict(x.split('=', 1) for x in wpa('bss', radio).splitlines() if '=' in x)
+                if info.get('age', '').isdigit() and int(info['age']) <= 60:
+                    candidates.append((name != PREFERRED, int(network_id), -int(signal), network_id, radio))
+        if candidates:
+            return min(candidates)[-2:]
+        return None
+
+    def recover():
+        current = status.get('id', '')
+        radio = status.get('bssid', '')
+        associated = status.get('wpa_state') == 'COMPLETED' and current in profiles and bool(radio)
+        healthy = associated and usable(interface)
+        if config['ethernet'] and usable(config['ethernet']):
+            report('ethernet', 'Ethernet ready; Wi-Fi selection paused')
+            return
+        if healthy:
+            state.pop('loss_since', None)
+            state.pop('attempt_started', None)
+            state['last_id'] = current
+            state['last_radio'] = radio
+            if not set_pin(current, radio):
+                report('pin-failed', 'Could not pin associated radio; will retry')
+                return
+            if not PREFERRED or profiles[current] == PREFERRED:
+                report('wifi', f'{profiles[current]} ready; holding current radio')
+                return
+        else:
+            since = state.setdefault('loss_since', now)
+            if now - since < GRACE:
+                report('waiting', f'Waiting {GRACE} seconds for association, DHCP and default route')
+            if now - state.get('attempt_started', -1000) < 45:
+                return
+
+        # A scan is asynchronous. Use recent cached results, refreshing for later passes.
+        if now - state.get('scan_at', -1000) >= 25 and wpa('scan') == 'OK':
+            state['scan_at'] = now
+        if not healthy:
+            if now - since < GRACE:
+                return
+            old = state.pop('last_radio', None)
+            if old:
+                state.setdefault('failed_until', {})[old] = now + 90
+
+        target = choose(healthy)
+        if target is None:
+            if healthy or not profiles:
+                return
+            # Hidden or out-of-range profiles still get bounded attempts in ranked order.
+            ids = sorted(profiles, key=lambda i: (profiles[i] != PREFERRED, int(i)))
+            previous = state.get('last_id')
+            target = (ids[(ids.index(previous) + 1) % len(ids)] if previous in ids else ids[0], None)
+        network_id, candidate = target
+        if not set_pin(network_id, candidate) or wpa('select_network', network_id) != 'OK':
+            report('select-failed', 'Could not select Wi-Fi target; will retry')
+            return
+        wpa('reassociate')
+        state.update(last_id=network_id, last_radio=candidate, attempt_started=now, mode='trying')
+        print(f'Trying {profiles[network_id]} on {candidate or "any radio"}', flush=True)
+
+    recover()
+    save()
+
+
+if __name__ == '__main__':
+    main()

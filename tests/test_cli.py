@@ -1,0 +1,97 @@
+from pathlib import Path
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+APP = Path(__file__).resolve().parents[1] / 'app'
+
+
+def script(name):
+    with patch.dict(sys.modules, settings=Mock()), patch.object(sys, 'path', sys.path[:]):
+        return runpy.run_path(str(APP / name))
+
+
+class CliTests(unittest.TestCase):
+    def test_status_without_preference(self):
+        status = script('frodo-wifi')['status']
+        with patch.dict(status.__globals__, config=dict(interface='lo', preferred_ssid='', grace_seconds=7),
+                        wpa=Mock(return_value=''), command=Mock(return_value='[]'),
+                        subprocess=Mock()):
+            output = status()
+        self.assertIn('7s grace', output)
+        self.assertNotIn('preferred', output)
+
+    def test_save_and_permission_failure(self):
+        save = script('frodo-wifi-add')['save']
+        for saved in (True, False):
+            calls = []
+
+            def request(command):
+                calls.append(command)
+                return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags',
+                        b'ADD_NETWORK': b'3', b'SAVE_CONFIG': b'OK' if saved else b'FAIL'}.get(command, b'OK')
+
+            if saved:
+                save(request, b'Cafe', b'password', True)
+                self.assertEqual(calls[-1], b'SAVE_CONFIG')
+            else:
+                with self.assertRaisesRegex(RuntimeError, 'update_config=1'):
+                    save(request, b'Cafe', b'password', True)
+                self.assertEqual(calls[-1], b'REMOVE_NETWORK 3')
+            self.assertIn(b'SET_NETWORK 3 ssid 43616665', calls)
+            self.assertNotIn(b'password', b' '.join(calls))
+
+    def test_update_existing_profile(self):
+        save = script('frodo-wifi-add')['save']
+        calls = []
+
+        def request(command):
+            calls.append(command)
+            return {b'LIST_NETWORKS': b'network id / ssid / bssid / flags\n8\tCafe\tany\t',
+                    b'GET_NETWORK 8 ssid': b'"Cafe"'}.get(command, b'OK')
+
+        save(request, b'Cafe', b'updated password', False)
+        self.assertNotIn(b'ADD_NETWORK', calls)
+        self.assertIn(b'SET_NETWORK 8 scan_ssid 0', calls)
+        self.assertEqual(calls[-1], b'SAVE_CONFIG')
+
+    def test_checkout_cannot_auto_sudo(self):
+        main = script('frodo-wifi')['main']
+        with patch.object(sys, 'argv', ['frodo-wifi', 'status']), patch.object(os, 'geteuid', return_value=1000), patch.object(os, 'execv') as execute:
+            with self.assertRaisesRegex(RuntimeError, 'requires the installed'):
+                main()
+            execute.assert_not_called()
+
+    def test_menu_logs_without_interface(self):
+        main = script('frodo-wifi')['main']
+        dialog = Mock(side_effect=['1', '', '5', '', '6'])
+        with patch.dict(main.__globals__, dialog=dialog, load=lambda: {'interface': None},
+                        logs=lambda: 'Journal entry', syslog=Mock()), patch.object(os, 'geteuid', return_value=0), patch.object(sys, 'argv', ['frodo-wifi']), patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stdout, 'isatty', return_value=True):
+            main()
+        self.assertIn('No wireless interface', dialog.call_args_list[1].args[-1])
+        self.assertEqual(dialog.call_args_list[3].args[-1], 'Journal entry')
+
+    def test_isolated_shebang_via_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lib = root / 'lib'
+            lib.mkdir()
+            (lib / 'settings.py').write_text(
+                'import sys\nassert sys.flags.isolated\ndef load(): return {"interface": None}\n')
+            (root / 'settings.py').write_text('raise AssertionError("untrusted settings")\n')
+            for name in ('frodo-wifi', 'frodo-wifi-add'):
+                shutil.copy2(APP / name, lib / name)
+                entry = root / name
+                entry.symlink_to(lib / name)
+                args = [entry, 'status'] if name == 'frodo-wifi' else [entry]
+                result = subprocess.run(args, cwd=root, env=dict(os.environ, PYTHONPATH=temp),
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                expected = ('No wireless interface' if os.geteuid() == 0 else
+                            'Automatic sudo requires' if name == 'frodo-wifi' else 'Run with sudo')
+                self.assertTrue(result.stderr.startswith(expected), result.stderr)

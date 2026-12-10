@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically check Frodo WiFi connectivity
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=frodo-wifi-recovery.service
+
+[Install]
+WantedBy=timers.target

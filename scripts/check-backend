@@ -1,0 +1,34 @@
+#!/usr/bin/python3 -I
+"""Read-only preflight for the recovery service and manual setup."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from settings import load
+
+
+def check():
+    for cmd in ("systemctl", "journalctl", "ip", "wpa_cli", "whiptail"):
+        if not shutil.which(cmd):
+            sys.exit(f"Install the package providing {cmd} before enabling recovery.")
+    state = subprocess.check_output(["systemctl", "show", "--property=ActiveState",
+                                     "--value", "NetworkManager.service", "iwd.service",
+                                     "frodo-network-retry.timer"],
+                                    text=True, timeout=10).split()
+    if len(state) != 3 or any(s not in ("inactive", "failed") for s in state):
+        sys.exit("Recovery requires standalone wpa_supplicant. Stop competing managers or the legacy Frodo retry timer before activation.")
+    interface = load()["interface"]
+    if not interface:
+        sys.exit("No Wi-Fi interface found. Check the adapter or set interface in /etc/frodo-wifi/config.json.")
+    pong = subprocess.check_output(["wpa_cli", "-i", interface, "ping"], text=True, timeout=10)
+    if pong.strip() != "PONG":
+        sys.exit(f"Check the existing wpa_supplicant control socket for {interface}.")
+
+
+if __name__ == "__main__":
+    try:
+        check()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Frodo WiFi recovery
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/usr/local/lib/frodo-wifi
+ExecCondition=/usr/local/lib/frodo-wifi/check-backend
+ExecStart=/usr/local/lib/frodo-wifi/recover
