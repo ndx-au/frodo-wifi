@@ -57,11 +57,15 @@
 ### P02 — WPA3-Personal (SAE) & Control-Socket Recovery Efficiency
 
 - **Milestone and entry conditions:** `M1`. Entry requires `M0` (`P01`) complete.
+- **Entry caveat (`P01-S05`):** `P01` software gates (`P01-S01`–`P01-S04`, `#7`–`#10`) are `closed` (`completed`), while `P01-S05` ([issue #11](https://github.com/ndx-au/frodo-wifi/issues/11)) external live-host qualification remains `open`. Pure-code, socket, and unit-test slices for `P02` are unblocked; `P01-S05` and physical WPA3 adapter qualification (`P03`) remain required for final hardware milestone sign-off.
 - **Outcome and scope:** Add WPA3-Personal (`SAE` / `WPA-PSK SAE`) support in `app/frodo-wifi-add` (`app/frodo-wifi-add:52`) with safe rollback error preservation (`app/frodo-wifi-add:58-63`), and replace the N+1 `wpa_cli bss` subprocess loop in `app/recover:106-108` with a single Unix control-socket session.
 - **Exit gates:**
   1. `app/frodo-wifi-add` configures WPA2/WPA3-Personal profiles cleanly and preserves the original `SAVE_CONFIG` error if rollback `REMOVE_NETWORK` also fails. *Known-bad control:* verify invalid passphrase length or declined `SET_NETWORK` still aborts without leaving an orphaned network ID.
   2. `app/recover` queries `bss` metadata over a single control-socket session with zero per-BSSID `wpa_cli` subprocess spawns. *Known-bad control:* verify stale BSS entries (`age > 60`) are still excluded from selection.
-- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+- **Workslice mappings:**
+  - `P02-S01`: [Add WPA3-Personal (SAE) support and safe rollback error preservation in frodo-wifi-add](https://github.com/ndx-au/frodo-wifi/issues/12) — Dependencies: none — Owns: Exit Gate 1 (`app/frodo-wifi-add`, `tests/test_cli.py`)
+  - `P02-S02`: [Replace N+1 wpa_cli bss subprocesses in app/recover with a single Unix control-socket session](https://github.com/ndx-au/frodo-wifi/issues/13) — Dependencies: none — Owns: Exit Gate 2 (`app/recover`, `tests/test_recovery.py`)
+  - `P02-S03`: [Independent P02 phase-exit verification and gate audit](https://github.com/ndx-au/frodo-wifi/issues/14) — Dependencies: `P02-S01`, `P02-S02` — Owns: Integrated Phase-Exit Gate (independent verification of Gates 1–2 & known-bad controls)
 
 ### P03 — Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling
 

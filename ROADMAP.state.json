@@ -1,15 +1,14 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T12:18:50Z",
+  "reconciled_at_utc": "2026-12-10T12:21:45Z",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "3cfa268e53a876e80e60654ee9a1b5894bd6a04f7de2970809504291cd8218e3",
+  "roadmap_sha256": "f3edaeef5ba8ad9715a38d83842664ee19ddc15042f7a0133ce46f6c7c6a86f9",
   "flags": {
     "missing_mappings": [],
     "closures_lacking_evidence": [],
     "closures_not_planned": [],
     "unmapped_phases": [
-      "P02",
       "P03"
     ]
   },
@@ -300,9 +299,79 @@
     "P02": {
       "title": "WPA3-Personal (SAE) & Control-Socket Recovery Efficiency",
       "milestone": "M1",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": []
+      "entry_caveat": "P01 software gates (P01-S01..S04, #7-#10) are closed/completed; P01-S05 (#11) live standalone wpa_supplicant host external qualification remains open. Pure-code, socket, and unit-test slices P02-S01..S03 are unblocked for software verification, while P01-S05 and M1 physical WPA3 hardware qualification remain open external gates.",
+      "exit_gates": {
+        "gate_1": {
+          "owner": "P02-S01",
+          "description": "app/frodo-wifi-add configures WPA2/WPA3-Personal (SAE) profiles cleanly and preserves the original SAVE_CONFIG error if rollback REMOVE_NETWORK also fails (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_2": {
+          "owner": "P02-S02",
+          "description": "app/recover queries bss metadata over a single Unix control-socket session with zero per-BSSID wpa_cli subprocess spawns (with known-bad control).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "integrated_exit_audit": {
+          "owner": "P02-S03",
+          "description": "Independent reviewer verification of P02 Exit Gates 1-2, known-bad controls, ruff/shellcheck/systemd checks, and CI workflow pass at final P02 implementation revision.",
+          "verified": false,
+          "evidence_links": []
+        }
+      },
+      "required_slices": [
+        {
+          "id": "P02-S01",
+          "issue_number": 12,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/12",
+          "title": "[P02-S01] Add WPA3-Personal (SAE) support and safe rollback error preservation in frodo-wifi-add",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_1"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:21:08Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P02-S02",
+          "issue_number": 13,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/13",
+          "title": "[P02-S02] Replace N+1 wpa_cli bss subprocesses in app/recover with a single Unix control-socket session",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_2"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:21:21Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P02-S03",
+          "issue_number": 14,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/14",
+          "title": "[P02-S03] Independent P02 phase-exit verification and gate audit",
+          "dependencies": [
+            "P02-S01",
+            "P02-S02"
+          ],
+          "owns_gates": [
+            "integrated_exit_audit"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:21:30Z",
+          "eligible": false,
+          "evidence_links": []
+        }
+      ]
     },
     "P03": {
       "title": "Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling",
