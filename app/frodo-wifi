@@ -2,8 +2,10 @@
 """Interactive Wi-Fi console."""
 import argparse
 import fcntl
+import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -128,9 +130,277 @@ def profiles():
             if len(p := row.split('\t')) >= 3 and p[0].isdigit()}
 
 
+RFKILL_SYS = Path('/sys/class/rfkill')
+WPA_CONF_DIR = Path('/etc/wpa_supplicant')
+
+
+def check_backend_bin():
+    installed = APP_DIR / 'check-backend'
+    return installed if installed.exists() else APP_DIR.parent / 'scripts' / 'check-backend'
+
+
+def check_backend_diag(interface):
+    try:
+        p = subprocess.run([str(check_backend_bin())], text=True, capture_output=True, timeout=10, errors='replace')
+    except (OSError, TimeoutExpired) as exc:
+        return {
+            'name': 'check-backend',
+            'ok': False,
+            'detail': str(exc),
+            'remediation': 'Verify check-backend is installed and executable.',
+        }
+    if p.returncode == 0:
+        return {
+            'name': 'check-backend',
+            'ok': True,
+            'detail': 'Standalone wpa_supplicant backend and prerequisites are ready.',
+            'remediation': None,
+        }
+    detail = (p.stderr or p.stdout).strip() or f'check-backend exited with {p.returncode}'
+    lower = detail.lower()
+    iface_label = interface or '<interface>'
+    if 'control socket' in lower or 'pong' in lower or 'wpa_cli' in lower:
+        remediation = f'Ensure wpa_supplicant is running on {iface_label} with control socket {settings.WPA_CTRL_DIR / iface_label}.'
+    elif 'competing managers' in lower:
+        remediation = 'Stop and disable NetworkManager.service and iwd.service before using standalone wpa_supplicant.'
+    elif 'interface' in lower:
+        remediation = 'Configure a valid wireless interface in /etc/frodo-wifi/config.json.'
+    else:
+        remediation = 'Install required packages (systemctl, journalctl, ip, wpa_cli, whiptail) and re-run check-backend.'
+    return {'name': 'check-backend', 'ok': False, 'detail': detail, 'remediation': remediation}
+
+
+def _rfkill_result(hard_blocked, soft_blocked):
+    if hard_blocked:
+        return {
+            'name': 'rfkill',
+            'ok': False,
+            'detail': 'Wi-Fi radio is hard-blocked by rfkill.',
+            'remediation': 'Enable the physical wireless switch or BIOS/UEFI Wi-Fi setting.',
+        }
+    if soft_blocked:
+        return {
+            'name': 'rfkill',
+            'ok': False,
+            'detail': 'Wi-Fi radio is soft-blocked by rfkill.',
+            'remediation': "Run 'sudo rfkill unblock wifi' to clear the software wireless block.",
+        }
+    return {
+        'name': 'rfkill',
+        'ok': True,
+        'detail': 'Wi-Fi radio is unblocked.',
+        'remediation': None,
+    }
+
+
+def check_rfkill_diag(interface):
+    phy_name = None
+    if interface:
+        try:
+            phy_name = (settings.SYS_NET / interface / 'phy80211' / 'name').read_text().strip() or None
+        except OSError:
+            phy_name = None
+    try:
+        p = subprocess.run(['rfkill', '-J'], text=True, capture_output=True, timeout=10, errors='replace')
+        if p.returncode == 0:
+            data = json.loads(p.stdout or '{}')
+            devices = data.get('rfkilldevices')
+            if devices is None and isinstance(data, dict):
+                devices = next((v for v in data.values() if isinstance(v, list)), [])
+            wlan = [d for d in (devices or []) if d.get('type') == 'wlan']
+            if phy_name:
+                matching = [d for d in wlan if d.get('device') == phy_name]
+                if matching:
+                    wlan = matching
+            return _rfkill_result(
+                any(d.get('hard') == 'blocked' for d in wlan),
+                any(d.get('soft') == 'blocked' for d in wlan),
+            )
+        p_list = subprocess.run(['rfkill', 'list', 'wifi'], text=True, capture_output=True, timeout=10, errors='replace')
+        if p_list.returncode == 0:
+            low = p_list.stdout.lower()
+            return _rfkill_result('hard blocked: yes' in low, 'soft blocked: yes' in low)
+        return {
+            'name': 'rfkill',
+            'ok': False,
+            'detail': (p_list.stderr or p.stderr).strip() or 'rfkill check failed.',
+            'remediation': "Inspect wireless block state with 'rfkill list wifi'.",
+        }
+    except FileNotFoundError:
+        if RFKILL_SYS.is_dir():
+            hard_blocked = False
+            soft_blocked = False
+            for entry in sorted(RFKILL_SYS.iterdir()):
+                try:
+                    if (entry / 'type').read_text().strip() != 'wlan':
+                        continue
+                    if phy_name and (entry / 'name').read_text().strip() != phy_name:
+                        continue
+                    hard_blocked = hard_blocked or (entry / 'hard').read_text().strip() == '1'
+                    soft_blocked = soft_blocked or (entry / 'soft').read_text().strip() == '1'
+                except OSError:
+                    continue
+            return _rfkill_result(hard_blocked, soft_blocked)
+        return {
+            'name': 'rfkill',
+            'ok': False,
+            'detail': 'rfkill utility and /sys/class/rfkill are unavailable.',
+            'remediation': 'Install util-linux (rfkill) or verify kernel rfkill support.',
+        }
+    except (OSError, ValueError, TimeoutExpired) as exc:
+        return {
+            'name': 'rfkill',
+            'ok': False,
+            'detail': str(exc),
+            'remediation': "Inspect wireless block state with 'rfkill list wifi'.",
+        }
+
+
+def check_ipv4_route_diag(interface):
+    if not interface or not (settings.SYS_NET / interface).is_dir():
+        return {
+            'name': 'ipv4-route',
+            'ok': False,
+            'detail': 'No wireless interface found.',
+            'remediation': 'Configure interface in /etc/frodo-wifi/config.json and verify the Wi-Fi adapter is present.',
+        }
+    try:
+        addr = json.loads(command('ip', '-j', '-4', 'addr', 'show', 'dev', interface) or '[]')
+        routes = json.loads(command('ip', '-j', '-4', 'route', 'show', 'default', 'dev', interface) or '[]')
+    except (RuntimeError, ValueError, OSError, TimeoutExpired) as exc:
+        return {
+            'name': 'ipv4-route',
+            'ok': False,
+            'detail': str(exc),
+            'remediation': f'Verify iproute2 and network state for {interface}.',
+        }
+    ips = [
+        a['local']
+        for dev in addr
+        for a in dev.get('addr_info', [])
+        if a.get('scope') == 'global' and not ipaddress.ip_address(a['local']).is_link_local
+    ]
+    gateways = [r['gateway'] for r in routes if r.get('gateway') and 'linkdown' not in r.get('flags', [])]
+    if not ips:
+        return {
+            'name': 'ipv4-route',
+            'ok': False,
+            'detail': f'No global IPv4 address assigned to {interface}.',
+            'remediation': f'Verify DHCP client service and Wi-Fi association on {interface}.',
+        }
+    if not gateways:
+        return {
+            'name': 'ipv4-route',
+            'ok': False,
+            'detail': f'IPv4 {", ".join(ips)} present on {interface}, but no active default gateway route.',
+            'remediation': f'Verify DHCP lease and IPv4 default gateway configuration on {interface}.',
+        }
+    return {
+        'name': 'ipv4-route',
+        'ok': True,
+        'detail': f'IPv4 {", ".join(ips)} via gateway {", ".join(gateways)} on {interface}.',
+        'remediation': None,
+    }
+
+
+def check_update_config_diag(interface):
+    if interface:
+        try:
+            val = wpa('get', 'update_config').strip()
+            if val == '1':
+                return {
+                    'name': 'update_config',
+                    'ok': True,
+                    'detail': 'wpa_supplicant reports update_config=1 (profile persistence enabled).',
+                    'remediation': None,
+                }
+            if val == '0':
+                return {
+                    'name': 'update_config',
+                    'ok': False,
+                    'detail': 'wpa_supplicant reports update_config=0 (saved profiles will not persist).',
+                    'remediation': 'Set update_config=1 in /etc/wpa_supplicant/wpa_supplicant.conf (or wpa_supplicant-<iface>.conf) and restart wpa_supplicant.',
+                }
+        except RuntimeError:
+            pass
+    candidates = []
+    if interface:
+        candidates.append(WPA_CONF_DIR / f'wpa_supplicant-{interface}.conf')
+    candidates.extend([WPA_CONF_DIR / 'wpa_supplicant.conf', Path('/etc/wpa_supplicant.conf')])
+    permission_error = False
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            content = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            permission_error = True
+            continue
+        setting = None
+        for line in content.splitlines():
+            clean_line = line.split('#', 1)[0]
+            match = re.match(r'^\s*update_config\s*=\s*(\d+)\s*$', clean_line)
+            if match:
+                setting = match.group(1)
+        if setting == '1':
+            return {
+                'name': 'update_config',
+                'ok': True,
+                'detail': f'Found update_config=1 in {path}.',
+                'remediation': None,
+            }
+        if setting is not None:
+            return {
+                'name': 'update_config',
+                'ok': False,
+                'detail': f'Found update_config={setting} in {path}.',
+                'remediation': f'Set update_config=1 in {path} and reload or restart wpa_supplicant.',
+            }
+        return {
+            'name': 'update_config',
+            'ok': False,
+            'detail': f'update_config=1 is not set in {path}.',
+            'remediation': f'Add update_config=1 to {path} and ensure wpa_supplicant can write it.',
+        }
+    if permission_error:
+        return {
+            'name': 'update_config',
+            'ok': False,
+            'detail': 'Cannot read wpa_supplicant configuration file (permission denied).',
+            'remediation': 'Run with sudo and verify update_config=1 in /etc/wpa_supplicant/wpa_supplicant.conf.',
+        }
+    return {
+        'name': 'update_config',
+        'ok': False,
+        'detail': 'Could not verify update_config=1 from controller or wpa_supplicant configuration.',
+        'remediation': 'Ensure update_config=1 is configured in /etc/wpa_supplicant/wpa_supplicant.conf (or wpa_supplicant-<iface>.conf) and writable by wpa_supplicant.',
+    }
+
+
+def run_doctor():
+    interface = config['interface']
+    checks = [
+        check_backend_diag(interface),
+        check_rfkill_diag(interface),
+        check_ipv4_route_diag(interface),
+        check_update_config_diag(interface),
+    ]
+    return all(item['ok'] for item in checks), checks
+
+
+def format_doctor(checks):
+    lines = []
+    for item in checks:
+        tag = 'PASS' if item['ok'] else 'FAIL'
+        lines.append(f"[{tag}] {item['name']}: {item['detail']}")
+        if not item['ok'] and item.get('remediation'):
+            lines.append(f"       Remediation: {item['remediation']}")
+    return '\n'.join(lines)
+
+
 def connect():
     require_interface()
-    command(str(APP_DIR / 'check-backend'))
+    command(str(check_backend_bin()))
     saved = profiles()
     if not saved:
         return 'No saved networks. Choose Add or update a network first.'
@@ -174,7 +444,7 @@ def menu():
         try:
             if choice == '4':
                 require_interface()
-                command(str(APP_DIR / 'check-backend'))
+                command(str(check_backend_bin()))
                 if dialog('Save a Wi-Fi profile', '--yesno', 'Save credentials for this network?') is None:
                     continue
                 p = subprocess.run([str(APP_DIR / 'frodo-wifi-add')])
@@ -192,21 +462,26 @@ def menu():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', nargs='?', default='menu', choices=['menu', 'status', 'scan', 'logs'])
+    parser.add_argument('action', nargs='?', default='menu', choices=['menu', 'status', 'scan', 'logs', 'doctor'])
     action = parser.parse_args().action
     if action == 'menu' and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        parser.error('The menu needs a terminal. Use status, scan or logs for text output.')
+        parser.error('The menu needs a terminal. Use status, scan, logs or doctor for text output.')
     if os.geteuid():
         installed = Path('/usr/local/bin/frodo-wifi')
         trusted = Path('/usr/local/lib/frodo-wifi/frodo-wifi')
         if Path(__file__).resolve() != trusted or installed.resolve() != trusted:
             raise RuntimeError('Automatic sudo requires the installed /usr/local/bin/frodo-wifi.')
-        os.execv('/usr/bin/sudo', ['sudo', '--', str(installed), action])
+        os.execv('/usr/bin/sudo', ['sudo', '--', str(installed), *sys.argv[1:]])
     global config
     config = load()
     syslog.openlog('frodo-wifi')
     if action == 'menu':
         menu()
+    elif action == 'doctor':
+        ok, checks = run_doctor()
+        print(format_doctor(checks))
+        if not ok:
+            sys.exit(1)
     else:
         print({'status':status, 'scan':scan, 'logs':logs}[action]())
 

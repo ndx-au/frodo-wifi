@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 import os
 import runpy
 import shutil
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -343,3 +346,157 @@ class CliTests(unittest.TestCase):
                 expected = ('No wireless interface' if os.geteuid() == 0 else
                             'Automatic sudo requires' if name == 'frodo-wifi' else 'Run with sudo')
                 self.assertTrue(result.stderr.startswith(expected), result.stderr)
+
+    def test_doctor_all_checks_pass(self):
+        ns = script('frodo-wifi')
+        main = ns['main']
+        with tempfile.TemporaryDirectory() as temp:
+            sys_net = Path(temp) / 'net'
+            (sys_net / 'wlan0' / 'phy80211').mkdir(parents=True)
+            (sys_net / 'wlan0' / 'phy80211' / 'name').write_text('phy0\n')
+            rfkill_json = json.dumps({'rfkilldevices': [{'id': 0, 'type': 'wlan', 'device': 'phy0', 'soft': 'unblocked', 'hard': 'unblocked'}]})
+
+            def fake_run(args, **_kwargs):
+                if str(args[0]).endswith('check-backend'):
+                    return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+                if args == ['rfkill', '-J']:
+                    return subprocess.CompletedProcess(args, 0, stdout=rfkill_json, stderr='')
+                raise AssertionError(f'Unexpected subprocess.run call: {args}')
+
+            def fake_command(*args, **_kwargs):
+                if args == ('ip', '-j', '-4', 'addr', 'show', 'dev', 'wlan0'):
+                    return json.dumps([{'addr_info': [{'scope': 'global', 'local': '192.0.2.10'}]}])
+                if args == ('ip', '-j', '-4', 'route', 'show', 'default', 'dev', 'wlan0'):
+                    return json.dumps([{'gateway': '192.0.2.1', 'flags': []}])
+                raise AssertionError(f'Unexpected command call: {args}')
+
+            stdout = io.StringIO()
+            with patch.dict(main.__globals__, load=lambda: {'interface': 'wlan0', 'preferred_ssid': '', 'grace_seconds': 30},
+                            command=fake_command,
+                            wpa=Mock(return_value='1'),
+                            syslog=Mock()), \
+                 patch.object(main.__globals__['settings'], 'SYS_NET', sys_net), \
+                 patch.object(main.__globals__['subprocess'], 'run', side_effect=fake_run), \
+                 patch.object(os, 'geteuid', return_value=0), \
+                 patch.object(sys, 'argv', ['frodo-wifi', 'doctor']), \
+                 redirect_stdout(stdout):
+                main()
+
+            out = stdout.getvalue()
+            for check_name in ('check-backend', 'rfkill', 'ipv4-route', 'update_config'):
+                self.assertIn(f'[PASS] {check_name}:', out)
+            self.assertNotIn('[FAIL]', out)
+
+    def test_doctor_individual_failures_and_secret_hygiene(self):
+        ns = script('frodo-wifi')
+        g = ns['run_doctor'].__globals__
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sys_net = root / 'net'
+            (sys_net / 'wlan0' / 'phy80211').mkdir(parents=True)
+            (sys_net / 'wlan0' / 'phy80211' / 'name').write_text('phy0\n')
+            wpa_dir = root / 'wpa_conf'
+            wpa_dir.mkdir()
+            conf_file = wpa_dir / 'wpa_supplicant-wlan0.conf'
+            conf_file.write_text('ctrl_interface=/run/wpa_supplicant\nupdate_config=0\nnetwork={\n\tssid="Home"\n\tpsk="super-secret-psk"\n}\n')
+
+            # 1. Soft-blocked rfkill
+            rfkill_soft = json.dumps({'rfkilldevices': [{'id': 0, 'type': 'wlan', 'device': 'phy0', 'soft': 'blocked', 'hard': 'unblocked'}]})
+            with patch.object(g['settings'], 'SYS_NET', sys_net), \
+                 patch.object(g['subprocess'], 'run', return_value=subprocess.CompletedProcess(['rfkill', '-J'], 0, stdout=rfkill_soft, stderr='')):
+                res = ns['check_rfkill_diag']('wlan0')
+            self.assertFalse(res['ok'])
+            self.assertIn('rfkill unblock wifi', res['remediation'])
+
+            # 2. Hard-blocked rfkill via sysfs fallback when rfkill binary is missing
+            rfkill_sys = root / 'rfkill_sys'
+            (rfkill_sys / 'rfkill0').mkdir(parents=True)
+            (rfkill_sys / 'rfkill0' / 'type').write_text('wlan\n')
+            (rfkill_sys / 'rfkill0' / 'name').write_text('phy0\n')
+            (rfkill_sys / 'rfkill0' / 'soft').write_text('0\n')
+            (rfkill_sys / 'rfkill0' / 'hard').write_text('1\n')
+            with patch.dict(g, RFKILL_SYS=rfkill_sys), \
+                 patch.object(g['settings'], 'SYS_NET', sys_net), \
+                 patch.object(g['subprocess'], 'run', side_effect=FileNotFoundError('rfkill')):
+                res = ns['check_rfkill_diag']('wlan0')
+            self.assertFalse(res['ok'])
+            self.assertIn('hard-blocked', res['detail'])
+
+            # 3. IPv4 address present without active default route
+            def fake_ip(*args):
+                if 'addr' in args:
+                    return json.dumps([{'addr_info': [{'scope': 'global', 'local': '192.0.2.10'}]}])
+                return json.dumps([{'gateway': '192.0.2.1', 'flags': ['linkdown']}])
+
+            with patch.dict(g, command=fake_ip), patch.object(g['settings'], 'SYS_NET', sys_net):
+                res = ns['check_ipv4_route_diag']('wlan0')
+            self.assertFalse(res['ok'])
+            self.assertIn('default gateway', res['detail'])
+
+            # 4. update_config=0 in conf file fallback without leaking network PSK
+            with patch.dict(g, WPA_CONF_DIR=wpa_dir, wpa=Mock(side_effect=RuntimeError('declined'))):
+                res = ns['check_update_config_diag']('wlan0')
+            self.assertFalse(res['ok'])
+            self.assertIn('update_config=0', res['detail'])
+            self.assertIn('update_config=1', res['remediation'])
+            self.assertNotIn('super-secret-psk', json.dumps(res))
+
+    def test_doctor_known_bad_missing_control_socket(self):
+        ns = script('frodo-wifi')
+        main = ns['main']
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sys_net = root / 'net'
+            (sys_net / 'wlan0').mkdir(parents=True)
+            wpa_dir = root / 'wpa_conf'
+            wpa_dir.mkdir()
+            (wpa_dir / 'wpa_supplicant.conf').write_text('update_config=1\n')
+            rfkill_ok = json.dumps({'rfkilldevices': [{'id': 0, 'type': 'wlan', 'device': 'phy0', 'soft': 'unblocked', 'hard': 'unblocked'}]})
+
+            def fake_run(args, **_kwargs):
+                if str(args[0]).endswith('check-backend'):
+                    return subprocess.CompletedProcess(
+                        args, 1, stdout='', stderr='Check the existing wpa_supplicant control socket for wlan0.\n'
+                    )
+                if args == ['rfkill', '-J']:
+                    return subprocess.CompletedProcess(args, 0, stdout=rfkill_ok, stderr='')
+                raise AssertionError(f'Unexpected subprocess.run call: {args}')
+
+            def fake_command(*args, **_kwargs):
+                if args == ('ip', '-j', '-4', 'addr', 'show', 'dev', 'wlan0'):
+                    return json.dumps([{'addr_info': [{'scope': 'global', 'local': '192.0.2.10'}]}])
+                if args == ('ip', '-j', '-4', 'route', 'show', 'default', 'dev', 'wlan0'):
+                    return json.dumps([{'gateway': '192.0.2.1', 'flags': []}])
+                raise AssertionError(f'Unexpected command call: {args}')
+
+            stdout = io.StringIO()
+            with patch.dict(main.__globals__, load=lambda: {'interface': 'wlan0', 'preferred_ssid': '', 'grace_seconds': 30},
+                            command=fake_command,
+                            wpa=Mock(side_effect=RuntimeError('wpa_cli failed')),
+                            WPA_CONF_DIR=wpa_dir,
+                            syslog=Mock()), \
+                 patch.object(main.__globals__['settings'], 'SYS_NET', sys_net), \
+                 patch.object(main.__globals__['subprocess'], 'run', side_effect=fake_run), \
+                 patch.object(os, 'geteuid', return_value=0), \
+                 patch.object(sys, 'argv', ['frodo-wifi', 'doctor']), \
+                 redirect_stdout(stdout):
+                with self.assertRaises(SystemExit) as ctx:
+                    main()
+
+            self.assertEqual(ctx.exception.code, 1)
+            out = stdout.getvalue()
+            self.assertIn('[FAIL] check-backend:', out)
+            self.assertIn('/run/wpa_supplicant/wlan0', out)
+            self.assertIn('[PASS] rfkill:', out)
+            self.assertIn('[PASS] ipv4-route:', out)
+            self.assertIn('[PASS] update_config:', out)
+
+    def test_sudo_reexec_forwards_doctor(self):
+        main = script('frodo-wifi')['main']
+        with patch.object(sys, 'argv', ['frodo-wifi', 'doctor']), \
+             patch.object(os, 'geteuid', return_value=1000), \
+             patch.object(main.__globals__['Path'], 'resolve', return_value=Path('/usr/local/lib/frodo-wifi/frodo-wifi')), \
+             patch.object(os, 'execv', side_effect=SystemExit(0)) as execute:
+            with self.assertRaises(SystemExit):
+                main()
+        execute.assert_called_once_with('/usr/bin/sudo', ['sudo', '--', '/usr/local/bin/frodo-wifi', 'doctor'])
