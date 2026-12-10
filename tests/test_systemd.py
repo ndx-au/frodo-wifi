@@ -56,13 +56,14 @@ class SystemdUnitTests(unittest.TestCase):
         if not analyzer:
             self.skipTest("systemd-analyze not available")
         proc = subprocess.run(
-            [analyzer, "verify", str(UNIT_PATH)],
+            [analyzer, "verify", "--recursive-errors=no", str(UNIT_PATH)],
             text=True,
             capture_output=True,
             timeout=15,
         )
         # On a build host where /usr/local/lib/frodo-wifi is not installed, systemd-analyze
         # reports missing ExecCondition/ExecStart targets while still validating all unit syntax.
+        # Ignore unrelated host unit notices (for example /usr/lib/systemd/system/* on CI runners).
         allowed_missing = (
             "/usr/local/lib/frodo-wifi/check-backend",
             "/usr/local/lib/frodo-wifi/recover",
@@ -70,7 +71,7 @@ class SystemdUnitTests(unittest.TestCase):
         unexpected = [
             line
             for line in (proc.stdout + "\n" + proc.stderr).splitlines()
-            if line.strip()
+            if UNIT_PATH.name in line
             and not (
                 "is not executable: No such file or directory" in line
                 and any(path in line for path in allowed_missing)
