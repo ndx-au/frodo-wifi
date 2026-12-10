@@ -70,9 +70,15 @@
 ### P03 — Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling
 
 - **Milestone and entry conditions:** `M1`. Entry requires `P02` complete.
+- **Entry caveat (`P01-S05`):** `P00` (`#3`–`#6`), `P01` software gates (`P01-S01`–`P01-S04`, `#7`–`#10`), and `P02` (`P02-S01`–`P02-S03`, `#12`–`#14`) are `closed` (`completed`), while `P01-S05` ([issue #11](https://github.com/ndx-au/frodo-wifi/issues/11)) external live-host qualification remains `open`. Pure-code, CLI, and staged-install slices (`P03-S01`–`P03-S04`) are unblocked; `P01-S05` and `P03-S05` remain required for final hardware milestone sign-off.
 - **Outcome and scope:** Add `frodo-wifi doctor` (wrapping `check-backend`, `rfkill`, DHCP/route, and `update_config=1` checks), `--json` output for `status` and `scan`, a single version source of truth across `install.sh` and `scripts/build-release.sh`, and `install.sh --uninstall`.
 - **Exit gates:**
   1. `frodo-wifi doctor` reports pass/fail per check and exits non-zero when a prerequisite or backend check fails. *Known-bad control:* verify simulated missing control socket causes `doctor` to exit non-zero with actionable remediation.
   2. `frodo-wifi status --json` and `frodo-wifi scan --json` emit valid, schema-consistent JSON. *Known-bad control:* verify invalid flags still fail cleanly with non-zero exit code.
   3. `DESTDIR=... sh install.sh --uninstall` removes installed binaries, libraries, and systemd units while preserving `/etc/frodo-wifi/config.json`. *Known-bad control:* verify uninstall does not delete an unrelated conflicting `/usr/local/bin/frodo-wifi`.
-- **Workslice mappings:** Unplanned (compose at phase entry via `ndx-compose-workslices`).
+- **Workslice mappings:**
+  - `P03-S01`: [Add frodo-wifi doctor diagnostics subcommand](https://github.com/ndx-au/frodo-wifi/issues/15) — Dependencies: none — Owns: Exit Gate 1 (`app/frodo-wifi`, `tests/test_cli.py`)
+  - `P03-S02`: [Add --json output mode for frodo-wifi status and scan](https://github.com/ndx-au/frodo-wifi/issues/16) — Dependencies: none — Owns: Exit Gate 2 (`app/frodo-wifi`, `tests/test_cli.py`)
+  - `P03-S03`: [Unify release version source of truth and add install.sh --uninstall](https://github.com/ndx-au/frodo-wifi/issues/17) — Dependencies: none — Owns: Exit Gate 3 & `M1` reproducible single-version release criterion (`install.sh`, `scripts/build-release.sh`, `tests/test-install.sh`, `README.md`)
+  - `P03-S04`: [Independent P03 software phase-exit verification and gate audit](https://github.com/ndx-au/frodo-wifi/issues/18) — Dependencies: `P03-S01`, `P03-S02`, `P03-S03` — Owns: Integrated `P03` Software Phase-Exit Gate (independent verification of Gates 1–3, reproducible build check, & known-bad controls)
+  - `P03-S05`: [M1 external qualification: WPA3-Personal (SAE) association and frodo-wifi doctor on real Linux Wi-Fi adapter](https://github.com/ndx-au/frodo-wifi/issues/19) — Dependencies: `P03-S04` — Owns: `M1` External Qualification (`P03` real-hardware gate)

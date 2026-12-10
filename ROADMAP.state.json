@@ -1,16 +1,14 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T12:32:05Z",
+  "reconciled_at_utc": "2026-12-10T12:35:14Z",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "f3edaeef5ba8ad9715a38d83842664ee19ddc15042f7a0133ce46f6c7c6a86f9",
+  "roadmap_sha256": "04cd43fb94d2e0feae66db0a6f2387d02b4a9a79aff144d2cdc411f0d15e4938",
   "flags": {
     "missing_mappings": [],
     "closures_lacking_evidence": [],
     "closures_not_planned": [],
-    "unmapped_phases": [
-      "P03"
-    ]
+    "unmapped_phases": []
   },
   "phases": {
     "P00": {
@@ -396,9 +394,124 @@
     "P03": {
       "title": "Diagnostics (`doctor`), `--json` Output & Lifecycle Tooling",
       "milestone": "M1",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": []
+      "entry_caveat": "P00 (#3-#6), P01 software gates (P01-S01..S04, #7-#10), and P02 (P02-S01..S03, #12-#14) are closed/completed; P01-S05 (#11) live standalone wpa_supplicant host external qualification remains open. Pure-code, CLI, and staged-install slices P03-S01..S04 are unblocked, while P01-S05 (#11) and P03-S05 (#19) remain required for final hardware milestone sign-off.",
+      "exit_gates": {
+        "gate_1": {
+          "owner": "P03-S01",
+          "description": "frodo-wifi doctor reports pass/fail per check (check-backend, rfkill, DHCP/IPv4 route, update_config=1) and exits non-zero when a prerequisite or backend check fails (with known-bad control for missing control socket).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_2": {
+          "owner": "P03-S02",
+          "description": "frodo-wifi status --json and frodo-wifi scan --json emit valid, schema-consistent JSON (with known-bad control for invalid flags).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "gate_3": {
+          "owner": "P03-S03",
+          "description": "Single version source of truth across install.sh and scripts/build-release.sh produces reproducible release artifacts, and DESTDIR=... sh install.sh --uninstall removes installed binaries, libraries, and systemd units while preserving /etc/frodo-wifi/config.json (with known-bad control for conflicting /usr/local/bin/frodo-wifi).",
+          "verified": false,
+          "evidence_links": []
+        },
+        "integrated_software_exit_audit": {
+          "owner": "P03-S04",
+          "description": "Independent reviewer verification of P03 Exit Gates 1-3, reproducible single-version release build, known-bad controls, ruff/shellcheck/systemd checks, and CI workflow pass at final P03 software revision.",
+          "verified": false,
+          "evidence_links": []
+        },
+        "m1_external_qualification": {
+          "owner": "P03-S05",
+          "description": "M1 external qualification: WPA3-Personal (SAE) association and frodo-wifi doctor verification on a real Linux Wi-Fi adapter.",
+          "verified": false,
+          "evidence_links": []
+        }
+      },
+      "required_slices": [
+        {
+          "id": "P03-S01",
+          "issue_number": 15,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/15",
+          "title": "[P03-S01] Add frodo-wifi doctor diagnostics subcommand",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_1"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:34:31Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P03-S02",
+          "issue_number": 16,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/16",
+          "title": "[P03-S02] Add --json output mode for frodo-wifi status and scan",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_2"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:34:33Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P03-S03",
+          "issue_number": 17,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/17",
+          "title": "[P03-S03] Unify release version source of truth and add install.sh --uninstall",
+          "dependencies": [],
+          "owns_gates": [
+            "gate_3"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:34:35Z",
+          "eligible": true,
+          "evidence_links": []
+        },
+        {
+          "id": "P03-S04",
+          "issue_number": 18,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/18",
+          "title": "[P03-S04] Independent P03 software phase-exit verification and gate audit",
+          "dependencies": [
+            "P03-S01",
+            "P03-S02",
+            "P03-S03"
+          ],
+          "owns_gates": [
+            "integrated_software_exit_audit"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:34:46Z",
+          "eligible": false,
+          "evidence_links": []
+        },
+        {
+          "id": "P03-S05",
+          "issue_number": 19,
+          "url": "https://github.com/ndx-au/frodo-wifi/issues/19",
+          "title": "[P03-S05] M1 external qualification: WPA3-Personal (SAE) association and frodo-wifi doctor on real Linux Wi-Fi adapter",
+          "dependencies": [
+            "P03-S04"
+          ],
+          "owns_gates": [
+            "m1_external_qualification"
+          ],
+          "state": "open",
+          "state_reason": null,
+          "updated_at": "2026-12-10T12:34:57Z",
+          "eligible": false,
+          "evidence_links": []
+        }
+      ]
     }
   }
 }
