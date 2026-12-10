@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T12:10:00Z",
+  "reconciled_at_utc": "2026-12-10T12:15:45Z",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "3cfa268e53a876e80e60654ee9a1b5894bd6a04f7de2970809504291cd8218e3",
   "flags": {
@@ -148,20 +148,29 @@
         "gate_1": {
           "owner": "P01-S01",
           "description": "frodo-wifi logs returns a clean empty-state message when journalctl --grep exits with code 1 and empty stdout (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/7#issuecomment-7585610786",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         "gate_2": {
           "owner": "P01-S02",
           "description": "app/recover matches C-escaped non-ASCII SSIDs against preferred_ssid and scan_results, and app/frodo-wifi is verified for consistent SSID handling (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/8#issuecomment-7585612487",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         "gate_3": {
           "owner": "P01-S03",
           "description": "app/recover prunes expired failed_until entries and resets stale monotonic timestamps when saved_ts > now across reboots (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/9#issuecomment-7585614243",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         "gate_4": {
           "owner": "P01-S04",
@@ -192,11 +201,14 @@
           "owns_gates": [
             "gate_1"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:08:22Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:15:17Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/7#issuecomment-7585610786",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         {
           "id": "P01-S02",
@@ -207,11 +219,14 @@
           "owns_gates": [
             "gate_2"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:08:33Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:15:22Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/8#issuecomment-7585612487",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         {
           "id": "P01-S03",
@@ -222,11 +237,14 @@
           "owns_gates": [
             "gate_3"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T12:08:45Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:15:26Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/9#issuecomment-7585614243",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48543570608"
+          ]
         },
         {
           "id": "P01-S04",
@@ -244,9 +262,11 @@
           ],
           "state": "open",
           "state_reason": null,
-          "updated_at": "2026-12-10T12:08:55Z",
-          "eligible": false,
-          "evidence_links": []
+          "updated_at": "2026-12-10T12:15:34Z",
+          "eligible": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/10#issuecomment-7585618393"
+          ]
         },
         {
           "id": "P01-S05",
@@ -261,9 +281,11 @@
           ],
           "state": "open",
           "state_reason": null,
-          "updated_at": "2026-12-10T12:09:07Z",
+          "updated_at": "2026-12-10T12:15:35Z",
           "eligible": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/11#issuecomment-7585619083"
+          ]
         }
       ]
     },
