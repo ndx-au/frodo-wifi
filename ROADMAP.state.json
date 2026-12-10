@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "ndx-au/frodo-wifi",
-  "reconciled_at_utc": "2026-12-10T11:54:56Z",
+  "reconciled_at_utc": "2026-12-10T12:03:08Z",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "1fd3a311601f79508d496704e63a232a7861da6c9a3273554c111f96f4580a54",
   "flags": {
@@ -24,26 +24,36 @@
         "gate_1": {
           "owner": "P00-S01",
           "description": "scripts/check-backend contains no hardcoded frodo-network-retry.timer reference; README.md contains no internal STE glossary footer (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/3#issuecomment-7585170438"
+          ]
         },
         "gate_2": {
           "owner": "P00-S02",
           "description": "systemd/frodo-wifi-recovery.service includes sandboxing directives and passes systemd-analyze verify / unit parser check (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/4#issuecomment-7585194047",
+            "https://github.com/ndx-au/frodo-wifi/issues/4#issuecomment-7585294624"
+          ]
         },
         "gate_3": {
           "owner": "P00-S03",
           "description": ".github/workflows/check.yml runs ruff check and shellcheck alongside unit and staged-install tests on ubuntu-latest (with known-bad control).",
-          "verified": false,
-          "evidence_links": []
+          "verified": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/5#issuecomment-7585295316",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48541414969"
+          ]
         },
         "integrated_exit_audit": {
           "owner": "P00-S04",
           "description": "Independent reviewer verification of P00 Exit Gates 1-3, known-bad controls, and CI workflow pass at final P00 revision.",
           "verified": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/6#issuecomment-7585296977"
+          ]
         }
       },
       "required_slices": [
@@ -56,11 +66,13 @@
           "owns_gates": [
             "gate_1"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T11:54:20Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T11:57:37Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/3#issuecomment-7585170438"
+          ]
         },
         {
           "id": "P00-S02",
@@ -71,11 +83,14 @@
           "owns_gates": [
             "gate_2"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T11:54:22Z",
-          "eligible": true,
-          "evidence_links": []
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:02:52Z",
+          "eligible": false,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/4#issuecomment-7585194047",
+            "https://github.com/ndx-au/frodo-wifi/issues/4#issuecomment-7585294624"
+          ]
         },
         {
           "id": "P00-S03",
@@ -89,11 +104,14 @@
           "owns_gates": [
             "gate_3"
           ],
-          "state": "open",
-          "state_reason": null,
-          "updated_at": "2026-12-10T11:54:30Z",
+          "state": "closed",
+          "state_reason": "completed",
+          "updated_at": "2026-12-10T12:02:56Z",
           "eligible": false,
-          "evidence_links": []
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/5#issuecomment-7585295316",
+            "https://github.com/ndx-au/frodo-wifi/actions/runs/48541414969"
+          ]
         },
         {
           "id": "P00-S04",
@@ -110,9 +128,11 @@
           ],
           "state": "open",
           "state_reason": null,
-          "updated_at": "2026-12-10T11:54:38Z",
-          "eligible": false,
-          "evidence_links": []
+          "updated_at": "2026-12-10T12:02:58Z",
+          "eligible": true,
+          "evidence_links": [
+            "https://github.com/ndx-au/frodo-wifi/issues/6#issuecomment-7585296977"
+          ]
         }
       ]
     },
